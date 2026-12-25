@@ -131,6 +131,9 @@ func TestGuestHookSession(t *testing.T) {
 	watchErr := make(chan error, 1)
 	go func() {
 		watchErr <- d.Watch(watchCtx, h.ID, dir, true, func(ev driver.FileEvent) error {
+			if ev.Type == driver.WatchReady {
+				return nil
+			}
 			events <- ev
 			return nil
 		})

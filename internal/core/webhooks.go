@@ -43,6 +43,9 @@ const (
 	webhookBatch = 100
 	// webhookWorkers caps concurrent deliveries across every webhook.
 	webhookWorkers = 8
+	// webhookPerOwner caps concurrent deliveries for one API key, so one
+	// tenant's slow endpoints cannot hold every worker.
+	webhookPerOwner = 2
 )
 
 // defaultWebhookBackoff is the wait before each retry of a failed event. An
@@ -95,8 +98,12 @@ type WebhookTestResult struct {
 // delivery is running, and when a failed event may be retried. Only the
 // cursor and the last outcome are stored, so a restart retries at once.
 type webhookState struct {
-	mu      sync.Mutex
-	busy    map[string]bool
+	mu   sync.Mutex
+	busy map[string]bool
+	// owners counts deliveries in flight per owner key, and next is where
+	// the next dispatch pass starts, so no webhook always comes last.
+	owners  map[string]int
+	next    int
 	retry   map[string]webhookRetry
 	backoff []time.Duration
 	client  *http.Client
@@ -113,6 +120,7 @@ type webhookRetry struct {
 func newWebhookState() *webhookState {
 	return &webhookState{
 		busy:    map[string]bool{},
+		owners:  map[string]int{},
 		retry:   map[string]webhookRetry{},
 		backoff: defaultWebhookBackoff,
 		sem:     make(chan struct{}, webhookWorkers),
@@ -512,13 +520,18 @@ func (m *Manager) dispatchWebhooks(ctx context.Context, wg *sync.WaitGroup) {
 		return
 	}
 	now := time.Now()
-	for _, wh := range hooks {
+	m.wh.mu.Lock()
+	start := m.wh.next % len(hooks)
+	m.wh.next = start + 1
+	m.wh.mu.Unlock()
+	for i := range hooks {
+		wh := hooks[(start+i)%len(hooks)]
 		if wh.Cursor >= last {
 			continue
 		}
 		m.wh.mu.Lock()
 		r := m.wh.retry[wh.ID]
-		if m.wh.busy[wh.ID] || now.Before(r.next) {
+		if m.wh.busy[wh.ID] || now.Before(r.next) || m.wh.owners[wh.OwnerKeyID] >= webhookPerOwner {
 			m.wh.mu.Unlock()
 			continue
 		}
@@ -530,6 +543,7 @@ func (m *Manager) dispatchWebhooks(ctx context.Context, wg *sync.WaitGroup) {
 			return
 		}
 		m.wh.busy[wh.ID] = true
+		m.wh.owners[wh.OwnerKeyID]++
 		m.wh.mu.Unlock()
 		wg.Add(1)
 		go func(wh store.Webhook) {
@@ -537,6 +551,9 @@ func (m *Manager) dispatchWebhooks(ctx context.Context, wg *sync.WaitGroup) {
 			defer func() {
 				m.wh.mu.Lock()
 				delete(m.wh.busy, wh.ID)
+				if m.wh.owners[wh.OwnerKeyID]--; m.wh.owners[wh.OwnerKeyID] <= 0 {
+					delete(m.wh.owners, wh.OwnerKeyID)
+				}
 				m.wh.mu.Unlock()
 				<-m.wh.sem
 			}()
@@ -556,7 +573,10 @@ func (m *Manager) deliverWebhook(ctx context.Context, wh store.Webhook) {
 	}
 	f := store.EventFilter{After: wh.Cursor, Limit: webhookBatch}
 	if !key.Admin() {
+		// The same events GET /v1/events shows this key: its own and, for
+		// a project key, those of every key in the project.
 		f.OwnerID = wh.OwnerKeyID
+		f.Project = key.Project
 	}
 	for ctx.Err() == nil {
 		// Reload so an owner's change or delete takes effect between batches.

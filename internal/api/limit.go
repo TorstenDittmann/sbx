@@ -20,6 +20,9 @@ type limiter struct {
 	limit  int
 	hits   map[string]*window
 	period time.Duration
+	// swept is when expired windows were last dropped, so the map holds
+	// only keys seen in the last period or two, not every key ever used.
+	swept time.Time
 }
 
 func newLimiter(perMinute int) *limiter {
@@ -33,6 +36,14 @@ func (l *limiter) allow(key string) bool {
 	now := time.Now()
 	l.mu.Lock()
 	defer l.mu.Unlock()
+	if now.Sub(l.swept) >= l.period {
+		for k, w := range l.hits {
+			if now.Sub(w.start) >= l.period {
+				delete(l.hits, k)
+			}
+		}
+		l.swept = now
+	}
 	w := l.hits[key]
 	if w == nil || now.Sub(w.start) >= l.period {
 		l.hits[key] = &window{start: now, n: 1}

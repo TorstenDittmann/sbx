@@ -80,7 +80,7 @@ gVisor has syscall-compat gaps. That tradeoff is why it stays optional.
 
 ## 5. HTTP API
 
-Authenticate with `Authorization: Bearer sbx_<key>`. Keys are stored as sha256. Scopes are `admin` (implies everything) and `sandbox`. A sandbox key only sees sandboxes it created; other ids are 404. The first boot of an empty data directory generates an admin key, logs `SBX_API_KEY` once, and writes `$data_dir/initial_api_key` mode 0600. `SBX_BOOTSTRAP_KEY` pins that first key instead.
+Authenticate with `Authorization: Bearer sbx_<key>`. Keys are stored as sha256. Scopes are `admin` (implies everything) and `sandbox`. A sandbox key only sees sandboxes it created; other ids are 404. The first boot of an empty data directory generates an admin key, prints `SBX_API_KEY` once on stderr (not in the structured log), and writes `$data_dir/initial_api_key` mode 0600. `SBX_BOOTSTRAP_KEY` pins that first key instead.
 
 ```
 POST   /v1/sandboxes
