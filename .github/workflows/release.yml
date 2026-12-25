@@ -42,6 +42,12 @@ jobs:
             echo "skip=true" >> "$GITHUB_OUTPUT"
             echo "cmd/sbx-agent is not in this commit; snapshot builds sbx only."
           fi
+      # The Go SDK is tagged sdk/go/vX.Y.Z in the same repository. Without
+      # this, GoReleaser can pick that tag as the current one and build an
+      # invalid image tag from it.
+      - name: Server version tag
+        id: tag
+        run: echo "tag=$(git describe --tags --abbrev=0 --match 'v[0-9]*')" >> "$GITHUB_OUTPUT"
       - name: GoReleaser snapshot
         uses: goreleaser/goreleaser-action@v6
         with:
@@ -50,6 +56,7 @@ jobs:
           args: release --snapshot --clean
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          GORELEASER_CURRENT_TAG: ${{ steps.tag.outputs.tag }}
           SBX_SKIP_AGENT: ${{ steps.agent.outputs.skip }}
       - name: Check archives and image
         run: |
@@ -160,6 +167,7 @@ jobs:
           args: release --clean
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          GORELEASER_CURRENT_TAG: ${{ github.ref_name }}
           SBX_SKIP_AGENT: "false"
       - name: Pull the published image
         run: |
