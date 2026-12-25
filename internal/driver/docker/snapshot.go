@@ -61,6 +61,9 @@ func (d *Driver) Snapshot(ctx context.Context, id string, spec driver.SnapshotSp
 	if spec.Workspace {
 		seed = snapshotSeedRoot + "/" + tag
 	}
+	if origin, ok := d.rebaseOrigin(ctx, spec); ok {
+		return d.snapshotFromOrigin(ctx, id, spec, origin, seed)
+	}
 	cfg := snapshotConfig(base, ctn, seed)
 	// A sandbox started from a snapshot carries its parent's seed in the
 	// image. It is dropped so files the sandbox deleted from /workspace do
@@ -109,6 +112,58 @@ func (d *Driver) Snapshot(ctx context.Context, id string, spec driver.SnapshotSp
 		steps = steps[:len(steps)-1]
 	}
 	drop = append(drop, steps...)
+	return snapshotErr(err)
+}
+
+// rebaseOrigin reports whether a snapshot can be built from spec.Origin
+// instead of on top of spec.Base. That is safe only when the root
+// filesystem is read-only, so a commit would capture nothing but
+// /workspace, and the origin image is still present.
+func (d *Driver) rebaseOrigin(ctx context.Context, spec driver.SnapshotSpec) (ImageMeta, bool) {
+	if !d.opt.ReadOnlyRootfs || spec.Origin == "" || spec.Origin == spec.Base {
+		return ImageMeta{}, false
+	}
+	origin, err := d.client.ImageInspect(ctx, spec.Origin)
+	if err != nil {
+		return ImageMeta{}, false
+	}
+	return origin, true
+}
+
+// snapshotFromOrigin builds spec.Tag as FROM the origin image plus the
+// current /workspace, without committing the container. A sandbox woken
+// from a snapshot runs on that snapshot, so committing it again on every
+// hibernation stacked three layers and another copy of /workspace each
+// time, until the commit hit the layer limit. This keeps the depth fixed.
+// The origin's config is kept as it is, so nothing from the container
+// (env, secrets, labels) reaches the image.
+func (d *Driver) snapshotFromOrigin(ctx context.Context, id string, spec driver.SnapshotSpec, origin ImageMeta, seed string) error {
+	var df strings.Builder
+	fmt.Fprintf(&df, "FROM %s\n", spec.Origin)
+	if origin.Labels[labelSnapshotWorkspace] != "" {
+		// The origin is itself a snapshot (a fork). Drop its seed, as the
+		// commit path does, so deleted files do not stay readable.
+		fmt.Fprintf(&df, "USER root\nRUN rm -rf %s\n", snapshotSeedRoot)
+		if origin.User != "" && !strings.ContainsAny(origin.User, " \t\r\n") {
+			fmt.Fprintf(&df, "USER %s\n", origin.User)
+		}
+	}
+	fmt.Fprintf(&df, "LABEL %s=%q sbx.build=\"1\"\n", labelSnapshotWorkspace, seed)
+	if spec.Workspace {
+		fmt.Fprintf(&df, "COPY --chown=%d:%d workspace/ %s/\n", d.opt.UID, d.opt.GID, seed)
+	}
+	pr, pw := io.Pipe()
+	go func() {
+		pw.CloseWithError(d.writeSnapshotContext(ctx, id, []byte(df.String()), spec.Workspace, pw))
+	}()
+	steps, err := d.client.ImageBuildContext(ctx, spec.Tag, pr)
+	_ = pr.CloseWithError(errors.New("build finished"))
+	if err == nil && len(steps) > 0 {
+		steps = steps[:len(steps)-1]
+	}
+	for _, ref := range steps {
+		_ = d.client.ImageRemove(context.WithoutCancel(ctx), ref)
+	}
 	return snapshotErr(err)
 }
 

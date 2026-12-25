@@ -270,7 +270,7 @@ func (m *Manager) commit(ctx context.Context, sb store.Sandbox, snap driver.Snap
 	}
 	base := runImage(sb)
 	m.log.Info("snapshotting sandbox", "id", sb.ID, "image", tag, "base", base)
-	if err := snap.Snapshot(ctx, sb.ContainerID, driver.SnapshotSpec{Tag: tag, Base: base, Workspace: workspace}); err != nil {
+	if err := snap.Snapshot(ctx, sb.ContainerID, driver.SnapshotSpec{Tag: tag, Base: base, Workspace: workspace, Origin: sb.Image}); err != nil {
 		return "", false, m.asDriver(err)
 	}
 	mu := m.buildLock(tag)

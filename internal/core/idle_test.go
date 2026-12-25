@@ -153,6 +153,9 @@ func TestHibernateAndWakeFromSnapshot(t *testing.T) {
 		t.Fatalf("after idle %+v", got)
 	}
 	first := got.SnapshotImage
+	if snaps := h.fd.Snapshots(); len(snaps) == 0 || snaps[len(snaps)-1].Origin != sb.Image {
+		t.Fatalf("snapshot spec %+v, want Origin %s", snaps, sb.Image)
+	}
 	if list, _ := h.fd.List(ctx); len(list) != 0 {
 		t.Fatalf("container should be gone, have %+v", list)
 	}
