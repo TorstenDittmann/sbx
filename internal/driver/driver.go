@@ -308,6 +308,11 @@ type SnapshotSpec struct {
 	Tag       string
 	Base      string
 	Workspace bool
+	// Origin is the image the sandbox was first created from. When Base is
+	// an earlier snapshot of the same sandbox, a driver may build from
+	// Origin instead of stacking on Base, so repeated hibernation does not
+	// pile up layers and old copies of /workspace.
+	Origin string
 }
 
 // Snapshotter is implemented by drivers that can commit a sandbox to an
