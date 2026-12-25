@@ -54,6 +54,10 @@ type FileEvent struct {
 	Path string `json:"path"`
 }
 
+// WatchReady is the Type of the event Client.Watch emits once the agent has
+// confirmed the watch. It never comes from the agent itself.
+const WatchReady = "ready"
+
 // ExecOutput is a finished foreground command.
 type ExecOutput struct {
 	ExitCode  int

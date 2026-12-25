@@ -87,6 +87,11 @@ func (d *Driver) Watch(ctx context.Context, id, path string, recursive bool, emi
 	sub := &watch{path: path, recursive: recursive, ch: make(chan driver.FileEvent, 8)}
 	d.watchers[id] = append(d.watchers[id], sub)
 	d.mu.Unlock()
+	if emit != nil {
+		if err := emit(driver.FileEvent{Type: driver.WatchReady, Path: path}); err != nil {
+			return err
+		}
+	}
 	defer func() {
 		d.mu.Lock()
 		list := d.watchers[id][:0]

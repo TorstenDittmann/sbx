@@ -24,6 +24,10 @@ type FileEvent struct {
 	Path string
 }
 
+// WatchReady is the Type of the first event a Watch emits, once the watch
+// is in place. Changes made before it may not be reported.
+const WatchReady = "ready"
+
 // Guest is the optional in-sandbox agent surface. Drivers that inject
 // sbx-agent implement it. GuestEnabled is false when the binary was not
 // configured; the exec and file methods then keep their engine-API behavior.

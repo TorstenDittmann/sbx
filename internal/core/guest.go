@@ -63,6 +63,9 @@ func (m *Manager) StatFile(ctx context.Context, actor Actor, sandboxID, path str
 	if err != nil {
 		return driver.FileEntry{}, err
 	}
+	if actor.ReadOnly && kernelPath(path) {
+		return driver.FileEntry{}, forbidden("a read-only key cannot read " + path)
+	}
 	entry, err := g.StatFile(ctx, sb.ContainerID, path)
 	m.touch(ctx, sb)
 	m.Counts.FileOps.Add(1)
@@ -102,6 +105,9 @@ func (m *Manager) Watch(ctx context.Context, actor Actor, sandboxID, path string
 	path, err = cleanPath(path)
 	if err != nil {
 		return err
+	}
+	if actor.ReadOnly && kernelPath(path) {
+		return forbidden("a read-only key cannot watch " + path)
 	}
 	m.touch(ctx, sb)
 	err = g.Watch(ctx, sb.ContainerID, path, recursive, emit)
@@ -527,6 +533,10 @@ func (m *Manager) dropPreviews(ctx context.Context, sandboxID string) {
 			delete(m.previews, id)
 		}
 	}
+	// Streams still open finish on their own; ReleasePreview tolerates a
+	// missing counter.
+	delete(m.streams, sandboxID)
+	delete(m.budgets, sandboxID)
 	if err := m.store.DeleteSandboxPreviews(ctx, sandboxID); err != nil {
 		m.log.Warn("preview cleanup failed", "id", sandboxID, "err", err)
 	}

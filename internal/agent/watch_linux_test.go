@@ -31,6 +31,9 @@ func TestWatchWriteRemoveRecursiveAndFile(t *testing.T) {
 	watchCtx, stop := context.WithCancel(ctx)
 	go func() {
 		_ = c.Watch(watchCtx, dir, false, func(ev FileEvent) error {
+			if ev.Type == WatchReady {
+				return nil
+			}
 			events <- ev
 			return nil
 		})
@@ -74,6 +77,9 @@ func TestWatchWriteRemoveRecursiveAndFile(t *testing.T) {
 	fileCtx, stopFile := context.WithCancel(ctx)
 	go func() {
 		_ = c.Watch(fileCtx, file, false, func(ev FileEvent) error {
+			if ev.Type == WatchReady {
+				return nil
+			}
 			events <- ev
 			return nil
 		})
@@ -89,6 +95,9 @@ func TestWatchWriteRemoveRecursiveAndFile(t *testing.T) {
 	recCtx, stopRec := context.WithCancel(ctx)
 	go func() {
 		_ = c.Watch(recCtx, dir, true, func(ev FileEvent) error {
+			if ev.Type == WatchReady {
+				return nil
+			}
 			events <- ev
 			return nil
 		})
@@ -122,6 +131,9 @@ func TestWatchHidesAtomicTempAndReplaces(t *testing.T) {
 	defer stop()
 	go func() {
 		_ = c.Watch(watchCtx, dir, false, func(ev FileEvent) error {
+			if ev.Type == WatchReady {
+				return nil
+			}
 			events <- ev
 			return nil
 		})
@@ -163,6 +175,9 @@ func TestWatchPollFallbackAndLimits(t *testing.T) {
 	watchCtx, stop := context.WithCancel(ctx)
 	go func() {
 		_ = c.Watch(watchCtx, dir, false, func(ev FileEvent) error {
+			if ev.Type == WatchReady {
+				return nil
+			}
 			events <- ev
 			return nil
 		})

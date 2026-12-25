@@ -438,6 +438,11 @@ func (c *Client) Watch(ctx context.Context, path string, recursive bool, emit fu
 	if frame.Type != MsgOK {
 		return fmt.Errorf("unexpected frame %d", frame.Type)
 	}
+	if emit != nil {
+		if err := emit(FileEvent{Type: WatchReady, Path: path}); err != nil {
+			return err
+		}
+	}
 	for {
 		frame, err := s.Recv(ctx)
 		if err != nil {

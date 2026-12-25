@@ -51,8 +51,13 @@ func (s *Server) watchFiles(w http.ResponseWriter, r *http.Request) {
 	recursive := r.URL.Query().Get("recursive") == "1" || r.URL.Query().Get("recursive") == "true"
 	sse := newSSE(w)
 	defer sse.Stop()
-	sse.Send("ready", map[string]string{"path": r.URL.Query().Get("path")})
+	// "ready" goes out only once the driver has the watch in place, so a
+	// client that changes a file after seeing it is sure to hear about it.
 	err := s.mgr.Watch(r.Context(), actor(r), r.PathValue("id"), r.URL.Query().Get("path"), recursive, func(ev driver.FileEvent) error {
+		if ev.Type == driver.WatchReady {
+			sse.Send("ready", map[string]string{"path": r.URL.Query().Get("path")})
+			return nil
+		}
 		sse.Send("change", map[string]string{"type": ev.Type, "path": ev.Path})
 		return nil
 	})
