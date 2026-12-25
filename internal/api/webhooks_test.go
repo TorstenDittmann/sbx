@@ -331,3 +331,36 @@ func TestWebhookBlocksPrivateByDefault(t *testing.T) {
 		t.Fatal("blocked webhook reached the receiver")
 	}
 }
+
+// One key's slow endpoints may not hold every delivery worker: another
+// key's webhook is still delivered while they hang.
+func TestWebhookSlowTenantDoesNotStarveOthers(t *testing.T) {
+	h := webhookHarness(t)
+	release := make(chan struct{})
+	slow := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		select {
+		case <-release:
+		case <-r.Context().Done():
+		}
+		w.WriteHeader(http.StatusNoContent)
+	}))
+	t.Cleanup(slow.Close)
+	t.Cleanup(func() { close(release) })
+	a := h.newKey(t, map[string]any{"name": "a"})
+	b := h.newKey(t, map[string]any{"name": "b"})
+	for i := 0; i < 8; i++ {
+		h.createWebhook(t, a.Key, map[string]any{"url": slow.URL})
+	}
+	h.createSandbox(t, a.Key)
+	time.Sleep(300 * time.Millisecond)
+
+	recv := newHookReceiver(t)
+	h.createWebhook(t, b.Key, map[string]any{"url": recv.srv.URL})
+	h.createSandbox(t, b.Key)
+	// Well under the 10 s delivery timeout that would free a stuck worker.
+	select {
+	case <-recv.got:
+	case <-time.After(3 * time.Second):
+		t.Fatal("another key's webhook was starved by slow endpoints")
+	}
+}

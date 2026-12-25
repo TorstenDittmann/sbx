@@ -75,11 +75,17 @@ func TestRenderSandboxAndBaseline(t *testing.T) {
 	for _, want := range []string{
 		"SBX-FILTER", "-i sbx0", "-s 172.30.0.8", "ESTABLISHED,RELATED",
 		"connlimit-above 32", "-d 9.9.9.9/32", "-d 1.1.1.1/32", "REJECT",
-		"ip6tables", "fd16:5b00::8", "tc qdisc replace", "rate 256kbit", "nsenter -t 42",
+		"ip6tables", "fd16:5b00::8", "tc qdisc replace", "rate 256kbit", "nsenter -t 42 -n ip -o link show dev eth0",
+		"veth*)",
 	} {
 		if !strings.Contains(script, want) {
 			t.Fatalf("missing %s\n%s", want, script)
 		}
+	}
+	// nsenter -n leaves the host's sysfs in place, so the container's eth0
+	// must not be looked up there.
+	if strings.Contains(script, "/sys/class/net") {
+		t.Fatalf("host dev lookup reads sysfs\n%s", script)
 	}
 	base := RenderBaseline("sbx0", Baseline{
 		BlockPrivate: true, BlockMetadata: true,

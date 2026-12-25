@@ -14,6 +14,7 @@ import (
 	"sort"
 	"strconv"
 	"strings"
+	"sync"
 	"time"
 
 	"github.com/TorstenDittmann/sbx/internal/core"
@@ -39,6 +40,9 @@ type Server struct {
 	log  *slog.Logger
 	spec []byte
 	lim  *limiter
+	// revokeMu makes counting admin keys and revoking one a single step,
+	// so two concurrent revokes cannot remove the last two admin keys.
+	revokeMu sync.Mutex
 }
 
 // New returns a server. spec is the OpenAPI document served at /openapi.yaml.
@@ -591,6 +595,8 @@ func (s *Server) getKey(w http.ResponseWriter, r *http.Request) {
 func (s *Server) revokeKey(w http.ResponseWriter, r *http.Request) {
 	ctx := r.Context()
 	st := s.mgr.Store()
+	s.revokeMu.Lock()
+	defer s.revokeMu.Unlock()
 	key, err := st.KeyByID(ctx, r.PathValue("id"))
 	if errors.Is(err, store.ErrNotFound) {
 		writeErr(w, http.StatusNotFound, "not_found", "key not found")
@@ -1029,6 +1035,7 @@ func (s *Server) downloadFile(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	w.Header().Set("Content-Type", "application/octet-stream")
+	w.Header().Set("X-Content-Type-Options", "nosniff")
 	w.Header().Set("Content-Length", strconv.Itoa(len(b)))
 	w.Header().Set("Content-Disposition", fmt.Sprintf("attachment; filename=%q", fileBase(p)))
 	w.WriteHeader(http.StatusOK)
@@ -1285,6 +1292,7 @@ func execJSON(res driver.ExecResult) map[string]any {
 
 func writeJSON(w http.ResponseWriter, status int, v any) {
 	w.Header().Set("Content-Type", "application/json; charset=utf-8")
+	w.Header().Set("X-Content-Type-Options", "nosniff")
 	w.WriteHeader(status)
 	enc := json.NewEncoder(w)
 	enc.SetEscapeHTML(false)
