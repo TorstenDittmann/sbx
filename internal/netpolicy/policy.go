@@ -297,16 +297,21 @@ func RenderSandbox(s Sandbox) (string, error) {
 }
 
 // writeHostDev finds the host end of the container's eth0 veth and leaves its
-// name in $dev.
+// name in $dev. It asks the kernel over netlink (ip) rather than reading
+// /sys/class/net: nsenter -n switches only the network namespace, and the
+// host's sysfs keeps listing the host's devices, so reading eth0/iflink there
+// returned the host NIC (or failed on hosts without an eth0).
 func writeHostDev(b *strings.Builder, pid int) {
 	b.WriteString("command -v tc >/dev/null 2>&1\n")
+	b.WriteString("command -v ip >/dev/null 2>&1\n")
 	b.WriteString("command -v nsenter >/dev/null 2>&1\n")
-	fmt.Fprintf(b, "ifindex=$(nsenter -t %d -n cat /sys/class/net/eth0/iflink)\n", pid)
-	b.WriteString("dev=\n")
-	b.WriteString("for path in /sys/class/net/*; do\n")
-	b.WriteString("  if [ \"$(cat \"$path/ifindex\" 2>/dev/null || true)\" = \"$ifindex\" ]; then dev=$(basename \"$path\"); break; fi\n")
-	b.WriteString("done\n")
+	fmt.Fprintf(b, "ifindex=$(nsenter -t %d -n ip -o link show dev eth0 | sed -n 's/^[0-9]*: eth0@if\\([0-9]*\\):.*/\\1/p')\n", pid)
+	b.WriteString("test -n \"$ifindex\"\n")
+	b.WriteString("dev=$(ip -o link | sed -n \"s/^$ifindex: \\([^:@]*\\)[:@].*/\\1/p\")\n")
 	b.WriteString("test -n \"$dev\"\n")
+	// Docker names the host end veth*. Anything else means the lookup went
+	// wrong, and shaping it could throttle the host's own interface.
+	b.WriteString("case \"$dev\" in veth*) ;; *) echo \"sandbox veth not found (got $dev)\" >&2; exit 1 ;; esac\n")
 }
 
 func writeFamily(b *strings.Builder, bin, reject string, s Sandbox, src netip.Addr, deny, allow, dns []netip.Prefix, v6 bool) {
