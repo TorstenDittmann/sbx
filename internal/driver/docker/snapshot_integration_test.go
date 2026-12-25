@@ -2,6 +2,7 @@ package docker
 
 import (
 	"context"
+	"fmt"
 	"os"
 	"os/exec"
 	"strings"
@@ -132,5 +133,64 @@ func TestIntegrationSnapshotRootfs(t *testing.T) {
 	res, err := d.Exec(ctx, fork.ID, driver.ExecRequest{Cmd: []string{"sh", "-c", "cat /app/out w"}, TimeoutSeconds: 20})
 	if err != nil || string(res.Stdout) != "built\nws\n" {
 		t.Fatalf("fork: %q %q %v", res.Stdout, res.Stderr, err)
+	}
+}
+
+// Repeated hibernation (snapshot, start from it, snapshot again) keeps the
+// layer count fixed and the /workspace contents current.
+func TestIntegrationSnapshotCyclesKeepDepth(t *testing.T) {
+	if os.Getenv("SBX_INTEGRATION") != "1" {
+		t.Skip("set SBX_INTEGRATION=1 to run against a Docker daemon")
+	}
+	d, err := New(Options{Name: "docker", UID: 1000, GID: 1000, ReadOnlyRootfs: true, MaxOutputBytes: 1 << 20})
+	if err != nil {
+		t.Fatal(err)
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Minute)
+	defer cancel()
+	layers := func(ref string) string {
+		out, err := exec.Command("docker", "image", "inspect", "-f", "{{len .RootFS.Layers}}", ref).Output()
+		if err != nil {
+			t.Fatal(err)
+		}
+		return strings.TrimSpace(string(out))
+	}
+	image := "alpine:3.20"
+	depth := ""
+	for i := 0; i < 4; i++ {
+		h, err := d.Create(ctx, driver.SandboxSpec{
+			ID: id.Sandbox(), Image: image, CPU: 0.5, MemoryMB: 64, DiskMB: 32, PIDs: 64, Network: driver.NetNone,
+		})
+		if err != nil {
+			t.Fatal(err)
+		}
+		if res, err := d.Exec(ctx, h.ID, driver.ExecRequest{Cmd: []string{"sh", "-c", fmt.Sprintf("echo %d >> log", i)}, TimeoutSeconds: 20}); err != nil || res.ExitCode != 0 {
+			t.Fatalf("write: %q %v", res.Stderr, err)
+		}
+		tag := "sbx-template:" + id.Snapshot()
+		t.Cleanup(func() { _ = exec.Command("docker", "rmi", "-f", tag).Run() })
+		if err := d.Snapshot(ctx, h.ID, driver.SnapshotSpec{Tag: tag, Base: image, Workspace: true, Origin: "alpine:3.20"}); err != nil {
+			t.Fatal(err)
+		}
+		_ = d.Delete(context.Background(), h.ID)
+		if i > 0 {
+			if got := layers(tag); depth != "" && got != depth {
+				t.Fatalf("cycle %d: %s layers, cycle 1 had %s", i, got, depth)
+			} else {
+				depth = got
+			}
+		}
+		image = tag
+	}
+	h, err := d.Create(ctx, driver.SandboxSpec{
+		ID: id.Sandbox(), Image: image, CPU: 0.5, MemoryMB: 64, DiskMB: 32, PIDs: 64, Network: driver.NetNone,
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = d.Delete(context.Background(), h.ID) })
+	res, err := d.Exec(ctx, h.ID, driver.ExecRequest{Cmd: []string{"cat", "log"}, TimeoutSeconds: 20})
+	if err != nil || string(res.Stdout) != "0\n1\n2\n3\n" {
+		t.Fatalf("workspace after cycles: %q %q %v", res.Stdout, res.Stderr, err)
 	}
 }
