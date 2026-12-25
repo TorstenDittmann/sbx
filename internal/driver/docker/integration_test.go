@@ -240,8 +240,13 @@ func TestIntegrationAgent(t *testing.T) {
 	watchCtx, watchCancel := context.WithCancel(ctx)
 	defer watchCancel()
 	seen := make(chan driver.FileEvent, 1)
+	ready := make(chan struct{})
 	go func() {
 		_ = d.Watch(watchCtx, h.ID, "/workspace/sub", false, func(ev driver.FileEvent) error {
+			if ev.Type == driver.WatchReady {
+				close(ready)
+				return nil
+			}
 			select {
 			case seen <- ev:
 			default:
@@ -249,7 +254,11 @@ func TestIntegrationAgent(t *testing.T) {
 			return nil
 		})
 	}()
-	time.Sleep(300 * time.Millisecond)
+	select {
+	case <-ready:
+	case <-time.After(5 * time.Second):
+		t.Fatal("watch never became ready")
+	}
 	if err := d.WriteFile(ctx, h.ID, "/workspace/sub/later.txt", []byte("x"), 0o644); err != nil {
 		t.Fatal(err)
 	}

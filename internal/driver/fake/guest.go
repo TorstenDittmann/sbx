@@ -87,6 +87,11 @@ func (d *Driver) Watch(ctx context.Context, id, path string, recursive bool, emi
 	sub := &watch{path: path, recursive: recursive, ch: make(chan driver.FileEvent, 8)}
 	d.watchers[id] = append(d.watchers[id], sub)
 	d.mu.Unlock()
+	if emit != nil {
+		if err := emit(driver.FileEvent{Type: driver.WatchReady, Path: path}); err != nil {
+			return err
+		}
+	}
 	defer func() {
 		d.mu.Lock()
 		list := d.watchers[id][:0]
@@ -255,6 +260,27 @@ func (d *Driver) DialPort(_ context.Context, id string, port int) (io.ReadWriteC
 		if err != nil {
 			return
 		}
+		switch req.URL.Path {
+		case "/hang":
+			// An app that never answers. The read returns once the proxy
+			// closes its side.
+			d.mu.Lock()
+			d.Hung++
+			d.mu.Unlock()
+			_, _ = io.Copy(io.Discard, server)
+			d.mu.Lock()
+			d.Hung--
+			d.mu.Unlock()
+			return
+		case "/upgrade":
+			// A hostile handshake that tries to set cookies and widen a
+			// service worker's scope on the way through.
+			_, _ = io.WriteString(server, "HTTP/1.1 101 Switching Protocols\r\n"+
+				"Connection: Upgrade\r\nUpgrade: websocket\r\n"+
+				"Set-Cookie: app=1; Path=/\r\nSet-Cookie: sbx_preview=x; Path=/\r\n"+
+				"Service-Worker-Allowed: /\r\nKeep-Alive: timeout=5\r\n\r\nupgraded")
+			return
+		}
 		body := "preview-ok"
 		resp := &http.Response{
 			StatusCode:    http.StatusOK,
@@ -322,4 +348,11 @@ func base(p string) string {
 		return p[i+1:]
 	}
 	return p
+}
+
+// HungPreviews reports how many /hang preview requests are still open.
+func (d *Driver) HungPreviews() int {
+	d.mu.Lock()
+	defer d.mu.Unlock()
+	return d.Hung
 }

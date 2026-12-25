@@ -160,7 +160,9 @@ func serve(args []string) error {
 		return err
 	}
 	if plain != "" {
-		log.Warn("generated API key; store it now, it will not be shown again", "SBX_API_KEY", plain)
+		// The key goes to stderr once and to the key file, never into the
+		// structured log, which is often shipped and kept elsewhere.
+		log.Warn("generated an admin API key; it is printed below once and saved to the key file", "path", cfg.KeyPath())
 		fmt.Fprintf(os.Stderr, "\nSBX_API_KEY=%s\n\n", plain)
 	}
 	if _, err := mgr.Sweep(context.Background()); err != nil {
