@@ -2,6 +2,7 @@ package api
 
 import (
 	"bufio"
+	"context"
 	"fmt"
 	"io"
 	"net"
@@ -172,6 +173,11 @@ func (s *Server) servePreview(w http.ResponseWriter, r *http.Request, pv core.Pr
 		return
 	}
 	defer conn.Close()
+	// The agent stream does not see the browser go away, so a sandbox app
+	// that never answers would hold this goroutine and a preview stream
+	// slot. Closing the upstream when the request ends unblocks the reads.
+	stop := context.AfterFunc(r.Context(), func() { _ = conn.Close() })
+	defer stop()
 	upstream := &throttleStream{ReadWriteCloser: conn, mgr: s.mgr, sandboxID: pv.SandboxID}
 
 	rest := r.URL.Path
@@ -221,23 +227,27 @@ func (s *Server) servePreview(w http.ResponseWriter, r *http.Request, pv core.Pr
 		return
 	}
 	defer resp.Body.Close()
-	if resp.StatusCode == http.StatusSwitchingProtocols {
+	// Filter before the upgrade branch: browsers honor Set-Cookie on a
+	// WebSocket handshake response too.
+	upgrade := resp.StatusCode == http.StatusSwitchingProtocols
+	filterPreviewResponse(resp.Header, pathPreview, upgrade)
+	if upgrade {
 		s.spliceUpgrade(w, upstream, resp)
 		return
-	}
-	stripHop(resp.Header)
-	dropPreviewSetCookie(resp.Header)
-	// Never let a sandbox widen a service worker's scope past its preview.
-	resp.Header.Del("Service-Worker-Allowed")
-	if pathPreview {
-		// Path previews never get the browser's cookies back, so a cookie
-		// set here could only reach the API origin and other sandboxes.
-		resp.Header.Del("Set-Cookie")
 	}
 	for k, values := range resp.Header {
 		for _, v := range values {
 			w.Header().Add(k, v)
 		}
+	}
+	if pathPreview {
+		// A path preview runs on the API and dashboard origin. The sandbox
+		// directive gives the page an opaque origin, so its scripts cannot
+		// reach a dashboard window it opens, call the API with the
+		// browser's state, or read other previews with their cookies.
+		// Browsers enforce every CSP header, so the app's own policy, if
+		// any, still applies on top.
+		w.Header().Add("Content-Security-Policy", pathPreviewCSP)
 	}
 	w.WriteHeader(resp.StatusCode)
 	flusher, _ := w.(http.Flusher)
@@ -255,6 +265,35 @@ func (s *Server) servePreview(w http.ResponseWriter, r *http.Request, pv core.Pr
 		if readErr != nil {
 			return
 		}
+	}
+}
+
+// pathPreviewCSP sandboxes path previews without allow-same-origin.
+const pathPreviewCSP = "sandbox allow-scripts allow-forms allow-popups allow-modals allow-downloads"
+
+// filterPreviewResponse removes the headers a sandbox may not send to the
+// browser. On an upgrade, Connection and Upgrade are kept so the handshake
+// completes; every other hop-by-hop header goes.
+func filterPreviewResponse(h http.Header, pathPreview, upgrade bool) {
+	if upgrade {
+		conn, up := h.Values("Connection"), h.Values("Upgrade")
+		stripHop(h)
+		for _, v := range conn {
+			h.Add("Connection", v)
+		}
+		for _, v := range up {
+			h.Add("Upgrade", v)
+		}
+	} else {
+		stripHop(h)
+	}
+	dropPreviewSetCookie(h)
+	// Never let a sandbox widen a service worker's scope past its preview.
+	h.Del("Service-Worker-Allowed")
+	if pathPreview {
+		// Path previews never get the browser's cookies back, so a cookie
+		// set here could only reach the API origin and other sandboxes.
+		h.Del("Set-Cookie")
 	}
 }
 

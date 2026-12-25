@@ -522,10 +522,9 @@ func (c *Client) readOK(ctx context.Context, s *Stream, dst ...any) error {
 
 // streamConn is a net.Conn over a dialed agent stream.
 type streamConn struct {
-	c    *Client
-	s    *Stream
-	buf  []byte
-	once bool
+	c   *Client
+	s   *Stream
+	buf []byte
 }
 
 func (s *streamConn) Read(p []byte) (int, error) {
@@ -556,11 +555,9 @@ func (s *streamConn) Write(p []byte) (int, error) {
 	return len(p), nil
 }
 
+// Close may be called more than once and from another goroutine than a
+// blocked Read; Stream.Close is idempotent and wakes that Read.
 func (s *streamConn) Close() error {
-	if s.once {
-		return nil
-	}
-	s.once = true
 	s.s.Close()
 	return nil
 }
