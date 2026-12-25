@@ -38,6 +38,9 @@ type Driver struct {
 	DialErr error
 	// DropDial accepts a preview connection and closes it without a response.
 	DropDial bool
+	// Hung counts preview requests to /hang that are still waiting for the
+	// proxy to close the connection.
+	Hung int
 	// OnCreate runs at the end of a successful Create, with the driver's
 	// lock held, so it must not call back into the driver.
 	OnCreate func(driver.SandboxSpec)
