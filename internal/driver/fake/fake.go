@@ -38,6 +38,9 @@ type Driver struct {
 	DialErr error
 	// DropDial accepts a preview connection and closes it without a response.
 	DropDial bool
+	// OnCreate runs at the end of a successful Create, with the driver's
+	// lock held, so it must not call back into the driver.
+	OnCreate func(driver.SandboxSpec)
 	// StatsErr fails Stats when set.
 	StatsErr error
 	// BuildErr fails BuildImage when set.
@@ -300,6 +303,9 @@ func (d *Driver) Create(_ context.Context, spec driver.SandboxSpec) (driver.Hand
 	}
 	for p, content := range d.seeds[spec.Image] {
 		d.files[spec.ID][p] = append([]byte(nil), content...)
+	}
+	if d.OnCreate != nil {
+		d.OnCreate(spec)
 	}
 	return driver.Handle{ID: spec.ID, RuntimeName: d.name}, nil
 }

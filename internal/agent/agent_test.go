@@ -209,6 +209,9 @@ func TestWatchAndDial(t *testing.T) {
 	watchCtx, stopWatch := context.WithCancel(ctx)
 	go func() {
 		_ = c.Watch(watchCtx, dir, false, func(ev FileEvent) error {
+			if ev.Type == WatchReady {
+				return nil
+			}
 			events <- ev
 			return nil
 		})
