@@ -436,6 +436,10 @@ func (m *Manager) Create(ctx context.Context, actor Actor, in CreateInput) (stor
 	}
 	m.mu.Unlock()
 
+	// Once the driver is called, the bookkeeping must finish even if the
+	// client hangs up: a canceled write would leave the row in creating,
+	// counted against the key's quota until creating_timeout_seconds.
+	bg := context.WithoutCancel(ctx)
 	handle, err := d.Create(ctx, driver.SandboxSpec{
 		ID: sb.ID, Image: image, CPU: cpu, MemoryMB: mem, DiskMB: disk, PIDs: pids,
 		Env: mergeEnv(env, in.Secrets), Network: network, Policy: policy, Labels: sb.Labels, Workdir: "/workspace",
@@ -446,14 +450,14 @@ func (m *Manager) Create(ctx context.Context, actor Actor, in CreateInput) (stor
 		sb.Error = err.Error()
 		finished := m.now()
 		sb.FinishedAt = &finished
-		if m.store.UpdateSandboxFrom(ctx, sb, "creating") == nil {
-			m.emit(ctx, EventFailed, sb, map[string]any{"reason": "create failed"})
+		if m.store.UpdateSandboxFrom(bg, sb, "creating") == nil {
+			m.emit(bg, EventFailed, sb, map[string]any{"reason": "create failed"})
 		}
 		return store.Sandbox{}, m.asDriver(err)
 	}
 	sb.ContainerID = handle.ID
 	sb.Status = "running"
-	if err := m.store.UpdateSandboxFrom(ctx, sb, "creating"); err != nil {
+	if err := m.store.UpdateSandboxFrom(bg, sb, "creating"); err != nil {
 		_ = d.Delete(context.Background(), handle.ID)
 		if errors.Is(err, store.ErrNotFound) {
 			return store.Sandbox{}, conflict("sandbox was stopped while it was being created")
@@ -461,12 +465,12 @@ func (m *Manager) Create(ctx context.Context, actor Actor, in CreateInput) (stor
 		return store.Sandbox{}, err
 	}
 	if err := m.runSetup(ctx, d, sb.ContainerID, tpl); err != nil {
-		_ = m.destroy(ctx, sb, "setup failed")
+		_ = m.destroy(bg, sb, "setup failed")
 		return store.Sandbox{}, err
 	}
 	m.Counts.Creates.Add(1)
 	m.log.Info("sandbox created", "id", sb.ID, "backend", backend, "image", image)
-	m.emit(ctx, EventCreated, sb, map[string]any{"warm": false})
+	m.emit(bg, EventCreated, sb, map[string]any{"warm": false})
 	return sb, nil
 }
 
@@ -1261,11 +1265,18 @@ func (m *Manager) running(ctx context.Context, actor Actor, sandboxID string) (s
 	if err != nil {
 		return store.Sandbox{}, nil, err
 	}
-	if sb, err = m.autoWake(ctx, sb); err != nil {
-		return store.Sandbox{}, nil, err
+	// A read-only key only looks. Waking a sandbox puts it back on the
+	// node and resets its idle clock, which is not looking.
+	if !actor.ReadOnly {
+		if sb, err = m.autoWake(ctx, sb); err != nil {
+			return store.Sandbox{}, nil, err
+		}
 	}
 	if sb.Status == "paused" {
 		return store.Sandbox{}, nil, conflict("sandbox is paused")
+	}
+	if sb.Status == "hibernated" {
+		return store.Sandbox{}, nil, conflict("sandbox is hibernated")
 	}
 	if sb.Status != "running" {
 		return store.Sandbox{}, nil, conflict("sandbox is not running")

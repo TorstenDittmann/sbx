@@ -474,8 +474,8 @@ paths:
         bytes after `whsec_` in the secret).
 
         A webhook receives the events a stream for its key would: a sandbox
-        key's webhook gets its own sandboxes, an admin key's gets every
-        sandbox. It starts with the next event. Events arrive in order, one
+        key's webhook gets its own sandboxes, a project key's gets every
+        sandbox of its project, and an admin key's gets every sandbox. It starts with the next event. Events arrive in order, one
         at a time; any 2xx is a success. A failed event is retried after 5s,
         30s, 2m, 10m, 30m, 1h, and 2h, and holds back later events. If the
         last retry fails too, the event is dropped and the webhook is

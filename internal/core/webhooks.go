@@ -573,7 +573,10 @@ func (m *Manager) deliverWebhook(ctx context.Context, wh store.Webhook) {
 	}
 	f := store.EventFilter{After: wh.Cursor, Limit: webhookBatch}
 	if !key.Admin() {
+		// The same events GET /v1/events shows this key: its own and, for
+		// a project key, those of every key in the project.
 		f.OwnerID = wh.OwnerKeyID
+		f.Project = key.Project
 	}
 	for ctx.Err() == nil {
 		// Reload so an owner's change or delete takes effect between batches.

@@ -257,7 +257,12 @@ func TestWebhookOwnershipAndValidation(t *testing.T) {
 	if len(list.Webhooks) != 2 {
 		t.Fatalf("%+v", list)
 	}
+	// Both webhooks can share a created_at, so pick the admin's by ID
+	// rather than by list position.
 	adminHook := list.Webhooks[0].ID
+	if adminHook == userHook.ID {
+		adminHook = list.Webhooks[1].ID
+	}
 	if resp := h.do(t, http.MethodDelete, "/v1/webhooks/"+adminHook, key.Key, nil); resp.StatusCode != http.StatusNotFound {
 		t.Fatalf("delete another key's webhook: %s", resp.Status)
 	}
@@ -329,6 +334,35 @@ func TestWebhookBlocksPrivateByDefault(t *testing.T) {
 	defer recv.mu.Unlock()
 	if len(recv.calls) != 0 {
 		t.Fatal("blocked webhook reached the receiver")
+	}
+}
+
+// A project key's webhook gets the events of every key in its project, the
+// same set GET /v1/events shows it, and nothing from other projects.
+func TestWebhookProjectKeySeesProjectEvents(t *testing.T) {
+	h := webhookHarness(t)
+	recv := newHookReceiver(t)
+	a := h.newKey(t, map[string]any{"name": "a", "project": "acme"})
+	b := h.newKey(t, map[string]any{"name": "b", "project": "acme"})
+	other := h.newKey(t, map[string]any{"name": "o", "project": "globex"})
+	h.createWebhook(t, a.Key, map[string]any{"url": recv.srv.URL, "events": []string{core.EventCreated}})
+
+	h.createSandbox(t, other.Key)
+	mine := h.createSandbox(t, b.Key)
+	recv.wait(t, 1)
+	time.Sleep(200 * time.Millisecond)
+	recv.mu.Lock()
+	calls := append([]hookCall{}, recv.calls...)
+	recv.mu.Unlock()
+	if len(calls) != 1 {
+		t.Fatalf("got %d deliveries, want 1", len(calls))
+	}
+	var ev core.EventPayload
+	if err := json.Unmarshal(calls[0].body, &ev); err != nil {
+		t.Fatal(err)
+	}
+	if ev.SandboxID != mine {
+		t.Fatalf("delivered %s, want the project sandbox %s", ev.SandboxID, mine)
 	}
 }
 

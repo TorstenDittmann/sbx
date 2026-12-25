@@ -85,6 +85,9 @@ func TestGuestErrorsAndWatch(t *testing.T) {
 	errc := make(chan error, 1)
 	go func() {
 		errc <- d.Watch(watchCtx, sb.ID, "/workspace", false, func(ev driver.FileEvent) error {
+			if ev.Type == driver.WatchReady {
+				return nil
+			}
 			if ev.Path == "/workspace/nested/a.txt" {
 				return errors.New("skip")
 			}
