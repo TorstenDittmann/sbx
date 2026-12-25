@@ -4,6 +4,9 @@ on:
   push:
   pull_request:
 
+permissions:
+  contents: read
+
 jobs:
   test:
     runs-on: ubuntu-latest
@@ -17,7 +20,7 @@ jobs:
       - name: vet
         run: go vet ./...
       - name: govulncheck
-        run: go run golang.org/x/vuln/cmd/govulncheck@v1.9.0 ./...
+        run: go run golang.org/x/vuln/cmd/govulncheck@v1.11.0 ./...
       - name: unit tests
         run: go test -count=1 -race -coverpkg=./... -coverprofile=coverage.out -covermode=atomic ./...
       - name: install script
@@ -46,10 +49,14 @@ jobs:
       - name: build agent
         run: CGO_ENABLED=0 go build -o /tmp/sbx-agent ./cmd/sbx-agent
       - name: install gvisor
+        env:
+          # Unauthenticated API calls share a small per-IP limit on hosted
+          # runners and fail with 403 when it runs out.
+          GH_TOKEN: ${{ github.token }}
         run: |
           set -euo pipefail
           ARCH=$(uname -m)
-          TAG=$(curl -fsSL https://api.github.com/repos/google/gvisor/releases/latest | sed -n 's/.*"tag_name": *"\([^"]*\)".*/\1/p' | head -n 1)
+          TAG=$(curl -fsSL -H "Authorization: Bearer $GH_TOKEN" https://api.github.com/repos/google/gvisor/releases/latest | sed -n 's/.*"tag_name": *"\([^"]*\)".*/\1/p' | head -n 1)
           test -n "$TAG"
           curl -fsSL -o "gvisor-${ARCH}.tar.bz2" "https://github.com/google/gvisor/releases/download/${TAG}/gvisor-${ARCH}.tar.bz2"
           curl -fsSL -o SHA512SUMS "https://github.com/google/gvisor/releases/download/${TAG}/SHA512SUMS"

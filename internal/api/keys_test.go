@@ -91,3 +91,44 @@ func TestKeyMaxModeValidation(t *testing.T) {
 		t.Fatalf("max_mode none created a full sandbox: %s", resp.Status)
 	}
 }
+
+// Two concurrent revokes of the only two admin keys leave one standing.
+func TestConcurrentRevokeKeepsAnAdmin(t *testing.T) {
+	h := newHarness(t)
+	second := h.newKey(t, map[string]any{"name": "admin2", "scopes": []string{"admin"}})
+	var list struct {
+		Keys []struct {
+			ID     string   `json:"id"`
+			Scopes []string `json:"scopes"`
+		} `json:"keys"`
+	}
+	decode(t, h.do(t, http.MethodGet, "/v1/keys", h.key, nil), &list)
+	var ids []string
+	for _, k := range list.Keys {
+		ids = append(ids, k.ID)
+	}
+	if len(ids) != 2 {
+		t.Fatalf("keys %+v", list)
+	}
+	codes := make(chan int, 2)
+	for i, id := range ids {
+		token := h.key
+		if i == 1 {
+			token = second.Key
+		}
+		go func(id, token string) {
+			resp := h.do(t, http.MethodDelete, "/v1/keys/"+id, token, nil)
+			resp.Body.Close()
+			codes <- resp.StatusCode
+		}(id, token)
+	}
+	ok := 0
+	for range ids {
+		if c := <-codes; c == http.StatusNoContent {
+			ok++
+		}
+	}
+	if ok != 1 {
+		t.Fatalf("%d revokes succeeded, want exactly 1", ok)
+	}
+}
