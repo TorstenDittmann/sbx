@@ -13,13 +13,12 @@ import (
 // A client stream whose reader stops must not stall the other streams on
 // the same connection; it is reset once it queues too much.
 func TestClientMuxSlowReaderDoesNotBlockOthers(t *testing.T) {
-	oldBytes, oldFrames := maxQueuedBytes, maxQueuedFrames
-	maxQueuedBytes, maxQueuedFrames = 64<<10, 16
-	t.Cleanup(func() { maxQueuedBytes, maxQueuedFrames = oldBytes, oldFrames })
-
 	hostEnd, peerEnd := net.Pipe()
 	t.Cleanup(func() { hostEnd.Close(); peerEnd.Close() })
 	m := NewMux(hostEnd, true)
+	// Set on this mux only: read loops left over from other tests still
+	// read the package defaults.
+	m.maxBytes, m.maxFrames = 64<<10, 16
 	go m.ReadLoop(hostEnd)
 	// The peer discards whatever the host sends (the kill for the reset).
 	go func() { _, _ = io.Copy(io.Discard, peerEnd) }()

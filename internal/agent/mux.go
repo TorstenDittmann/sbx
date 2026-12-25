@@ -38,6 +38,10 @@ type Mux struct {
 	next     uint32
 	done     chan struct{}
 	err      error
+	// Queue limits for client streams, copied from maxQueuedBytes and
+	// maxQueuedFrames when the mux is made.
+	maxBytes  int
+	maxFrames int
 }
 
 // Stream is one multiplexed conversation.
@@ -63,10 +67,12 @@ type Stream struct {
 // NewMux wraps w. client muxes allocate stream ids; server muxes do not.
 func NewMux(w io.Writer, client bool) *Mux {
 	return &Mux{
-		bw:      bufio.NewWriterSize(w, 64<<10),
-		streams: map[uint32]*Stream{},
-		client:  client,
-		done:    make(chan struct{}),
+		bw:        bufio.NewWriterSize(w, 64<<10),
+		streams:   map[uint32]*Stream{},
+		client:    client,
+		done:      make(chan struct{}),
+		maxBytes:  maxQueuedBytes,
+		maxFrames: maxQueuedFrames,
 	}
 }
 
@@ -190,7 +196,7 @@ func (s *Stream) deliver(f Frame) {
 		s.qmu.Unlock()
 		return
 	}
-	if len(s.q) >= maxQueuedFrames || s.qBytes+len(f.Data) > maxQueuedBytes {
+	if len(s.q) >= s.mux.maxFrames || s.qBytes+len(f.Data) > s.mux.maxBytes {
 		s.overflow = true
 		s.q, s.qBytes = nil, 0
 		s.qmu.Unlock()

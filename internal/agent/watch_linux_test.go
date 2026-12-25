@@ -27,17 +27,7 @@ func TestWatchWriteRemoveRecursiveAndFile(t *testing.T) {
 	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
 	defer cancel()
 
-	events := make(chan FileEvent, 16)
-	watchCtx, stop := context.WithCancel(ctx)
-	go func() {
-		_ = c.Watch(watchCtx, dir, false, func(ev FileEvent) error {
-			if ev.Type == WatchReady {
-				return nil
-			}
-			events <- ev
-			return nil
-		})
-	}()
+	events, stop := startWatch(t, ctx, c, dir, false)
 	waitWatch(t, events, func() {
 		if err := os.WriteFile(filepath.Join(nested, "hidden.txt"), []byte("h"), 0o644); err != nil {
 			t.Fatal(err)
@@ -74,16 +64,7 @@ func TestWatchWriteRemoveRecursiveAndFile(t *testing.T) {
 	if err := os.WriteFile(file, []byte("a"), 0o644); err != nil {
 		t.Fatal(err)
 	}
-	fileCtx, stopFile := context.WithCancel(ctx)
-	go func() {
-		_ = c.Watch(fileCtx, file, false, func(ev FileEvent) error {
-			if ev.Type == WatchReady {
-				return nil
-			}
-			events <- ev
-			return nil
-		})
-	}()
+	events, stopFile := startWatch(t, ctx, c, file, false)
 	waitWatch(t, events, func() {
 		if err := os.WriteFile(file, []byte("bb"), 0o644); err != nil {
 			t.Fatal(err)
@@ -92,17 +73,7 @@ func TestWatchWriteRemoveRecursiveAndFile(t *testing.T) {
 	expectEvent(t, events, "write", "one.txt")
 	stopFile()
 
-	recCtx, stopRec := context.WithCancel(ctx)
-	go func() {
-		_ = c.Watch(recCtx, dir, true, func(ev FileEvent) error {
-			if ev.Type == WatchReady {
-				return nil
-			}
-			events <- ev
-			return nil
-		})
-	}()
-	time.Sleep(40 * time.Millisecond)
+	events, stopRec := startWatch(t, ctx, c, dir, true)
 	deeper := filepath.Join(dir, "fresh")
 	if err := os.Mkdir(deeper, 0o755); err != nil {
 		t.Fatal(err)
@@ -113,6 +84,38 @@ func TestWatchWriteRemoveRecursiveAndFile(t *testing.T) {
 	}
 	expectEvent(t, events, "create", "leaf.txt")
 	stopRec()
+}
+
+// startWatch starts a watch with its own event channel and returns once the
+// agent reports it subscribed. stop cancels it and waits for Watch to
+// return, so no late event from it reaches a later watch's channel.
+func startWatch(t *testing.T, ctx context.Context, c *Client, path string, recursive bool) (chan FileEvent, func()) {
+	t.Helper()
+	events := make(chan FileEvent, 16)
+	ready := make(chan struct{})
+	done := make(chan struct{})
+	watchCtx, cancel := context.WithCancel(ctx)
+	go func() {
+		defer close(done)
+		_ = c.Watch(watchCtx, path, recursive, func(ev FileEvent) error {
+			if ev.Type == WatchReady {
+				close(ready)
+				return nil
+			}
+			select {
+			case events <- ev:
+			default:
+			}
+			return nil
+		})
+	}()
+	select {
+	case <-ready:
+	case <-time.After(3 * time.Second):
+		cancel()
+		t.Fatal("watch never became ready")
+	}
+	return events, func() { cancel(); <-done }
 }
 
 func TestWatchHidesAtomicTempAndReplaces(t *testing.T) {
