@@ -888,20 +888,23 @@ func (c *capReader) Read(p []byte) (int, error) {
 	return n, err
 }
 
-// ReadArchive returns a gzip-compressed tar of dir.
-func (m *Manager) ReadArchive(ctx context.Context, actor Actor, sandboxID, dir string) ([]byte, error) {
+// ReadArchive streams a gzip-compressed tar of dir. With the agent the
+// archive is built while it is read, up to max_archive_bytes; errors about
+// dir come back here, and errors while packing come back from Read. The
+// caller must Close it.
+func (m *Manager) ReadArchive(ctx context.Context, actor Actor, sandboxID, dir string) (io.ReadCloser, error) {
 	sb, d, dir, err := m.fileReady(ctx, actor, sandboxID, dir)
 	if err != nil {
 		return nil, err
 	}
 	if arc, ok := d.(driver.Archiver); ok && arc.NativeArchive() {
-		b, err := arc.PackArchive(ctx, sb.ContainerID, dir, m.cfg.Limits.MaxOutputBytes)
+		rc, err := arc.OpenArchive(ctx, sb.ContainerID, dir, int64(m.cfg.Limits.MaxArchiveBytes))
 		if err != nil {
 			return nil, m.asDriver(err)
 		}
 		m.touch(ctx, sb)
 		m.Counts.FileOps.Add(1)
-		return b, nil
+		return rc, nil
 	}
 	res, err := d.Exec(ctx, sb.ContainerID, driver.ExecRequest{
 		Cmd:            []string{"tar", "-czf", "-", "-C", dir, "."},
@@ -918,7 +921,7 @@ func (m *Manager) ReadArchive(ctx context.Context, actor Actor, sandboxID, dir s
 	}
 	m.touch(ctx, sb)
 	m.Counts.FileOps.Add(1)
-	return res.Stdout, nil
+	return io.NopCloser(bytes.NewReader(res.Stdout)), nil
 }
 
 // CreateTemplate stores a user template.

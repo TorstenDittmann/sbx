@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"io"
 	"net"
+	"slices"
 	"time"
 )
 
@@ -38,6 +39,15 @@ func Handshake(ctx context.Context, conn io.ReadWriteCloser, token string) (*Cli
 		return nil, fmt.Errorf("unexpected handshake frame %d", frame.Type)
 	}
 	mux := NewMux(conn, true)
+	var hello HelloOK
+	if json.Unmarshal(frame.Data, &hello) == nil && slices.Contains(hello.Caps, "window") {
+		// Agree to flow control before any stream exists, so both ends
+		// count every stream from its first frame.
+		if err := WriteFrame(conn, 0, MsgWindow, nil); err != nil {
+			return nil, err
+		}
+		mux.EnableWindow()
+	}
 	go mux.ReadLoop(conn)
 	return &Client{mux: mux, closer: conn}, nil
 }
@@ -380,32 +390,87 @@ func (c *Client) ExtractArchive(ctx context.Context, path string, r io.Reader, m
 // PackArchive returns a gzip-compressed tar of the directory. max limits the
 // compressed size; zero means no limit.
 func (c *Client) PackArchive(ctx context.Context, path string, max int) ([]byte, error) {
+	rc, err := c.OpenArchive(ctx, path, int64(max))
+	if err != nil {
+		return nil, err
+	}
+	defer rc.Close()
+	return io.ReadAll(rc)
+}
+
+// OpenArchive streams a gzip-compressed tar of the directory as the agent
+// builds it. It returns once the agent has accepted the path, so a missing
+// directory is an error here rather than from Read. max > 0 limits the
+// archive size; Read fails once the agent sends more. The caller must Close
+// the reader, which stops the agent if it is still packing.
+func (c *Client) OpenArchive(ctx context.Context, path string, max int64) (io.ReadCloser, error) {
 	s, err := c.mux.Open()
 	if err != nil {
 		return nil, err
 	}
-	defer s.Close()
 	if err := s.Send(MsgArchiveGet, mustJSON(map[string]any{"path": path, "max": max})); err != nil {
+		s.Close()
 		return nil, err
 	}
-	var buf []byte
-	for {
-		frame, err := s.Recv(ctx)
+	r := &archiveReader{ctx: ctx, s: s, max: max}
+	// Wait for the first frame so that errors before any data come back
+	// from OpenArchive.
+	if err := r.next(); err != nil && !errors.Is(err, io.EOF) {
+		s.Close()
+		return nil, err
+	}
+	return r, nil
+}
+
+type archiveReader struct {
+	ctx context.Context
+	s   *Stream
+	max int64
+	got int64
+	buf []byte
+	err error
+}
+
+// next takes frames until it has data, the archive ends, or it fails.
+func (r *archiveReader) next() error {
+	for r.err == nil && len(r.buf) == 0 {
+		frame, err := r.s.Recv(r.ctx)
 		if err != nil {
-			return nil, err
+			r.err = err
+			break
 		}
 		switch frame.Type {
 		case MsgData:
-			buf = append(buf, frame.Data...)
-			if max > 0 && len(buf) > max {
-				return nil, errors.New("archive exceeds the size limit")
+			r.got += int64(len(frame.Data))
+			if r.max > 0 && r.got > r.max {
+				r.err = errArchiveLimit
+				break
 			}
+			r.buf = frame.Data
 		case MsgOK:
-			return buf, nil
+			r.err = io.EOF
 		case MsgError:
-			return nil, errors.New(string(frame.Data))
+			r.err = errors.New(string(frame.Data))
 		}
 	}
+	if len(r.buf) > 0 {
+		return nil
+	}
+	return r.err
+}
+
+func (r *archiveReader) Read(p []byte) (int, error) {
+	if err := r.next(); err != nil {
+		return 0, err
+	}
+	n := copy(p, r.buf)
+	r.buf = r.buf[n:]
+	return n, nil
+}
+
+func (r *archiveReader) Close() error {
+	r.s.Close()
+	return nil
 }
 
 // RemoveFile deletes a file or directory.

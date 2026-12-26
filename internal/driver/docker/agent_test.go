@@ -86,7 +86,12 @@ func TestGuestHookSession(t *testing.T) {
 	if err != nil || string(arcBody) != "tar" {
 		t.Fatalf("%q %v", arcBody, err)
 	}
-	packed, err := d.PackArchive(ctx, h.ID, arcDir, 1<<20)
+	rc, err := d.OpenArchive(ctx, h.ID, arcDir, 1<<20)
+	if err != nil {
+		t.Fatal(err)
+	}
+	packed, err := io.ReadAll(rc)
+	rc.Close()
 	if err != nil {
 		t.Fatal(err)
 	}

@@ -60,6 +60,10 @@ const (
 	MsgArchiveGet uint8 = 39
 
 	MsgDial uint8 = 40
+
+	// MsgWindow grants a stream more send credit: a 4-byte big-endian byte
+	// count. On stream 0, from the host, it turns flow control on.
+	MsgWindow uint8 = 50
 )
 
 var (

@@ -292,3 +292,58 @@ func padRecord(raw []byte, record int) []byte {
 	n := (len(raw) + record - 1) / record * record
 	return append(append([]byte(nil), raw...), make([]byte, n-len(raw))...)
 }
+
+// An archive far larger than one window streams through a slow reader and
+// arrives whole; a smaller limit fails the read; a bad path fails before
+// any data.
+func TestOpenArchiveStreamsLargeTrees(t *testing.T) {
+	dir := t.TempDir()
+	// Incompressible, so the gzip stream is as large as the file.
+	big := make([]byte, 12<<20)
+	rnd := uint32(1)
+	for i := range big {
+		rnd = rnd*1664525 + 1013904223
+		big[i] = byte(rnd >> 24)
+	}
+	if err := os.WriteFile(filepath.Join(dir, "big.bin"), big, 0o644); err != nil {
+		t.Fatal(err)
+	}
+	c, cleanup := startAgent(t, "tok")
+	defer cleanup()
+	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
+	defer cancel()
+
+	if _, err := c.OpenArchive(ctx, filepath.Join(dir, "missing"), 64<<20); err == nil {
+		t.Fatal("expected missing directory to fail on open")
+	}
+
+	rc, err := c.OpenArchive(ctx, dir, 64<<20)
+	if err != nil {
+		t.Fatal(err)
+	}
+	// A slow start: the agent must wait for credit, not get reset.
+	time.Sleep(300 * time.Millisecond)
+	zr, err := gzip.NewReader(rc)
+	if err != nil {
+		t.Fatal(err)
+	}
+	tr := tar.NewReader(zr)
+	hdr, err := tr.Next()
+	if err != nil || hdr.Name != "big.bin" {
+		t.Fatalf("%+v %v", hdr, err)
+	}
+	got, err := io.ReadAll(tr)
+	if err != nil || !bytes.Equal(got, big) {
+		t.Fatalf("read %d bytes, err %v", len(got), err)
+	}
+	rc.Close()
+
+	rc, err = c.OpenArchive(ctx, dir, 1<<20)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer rc.Close()
+	if _, err := io.Copy(io.Discard, rc); err == nil || !strings.Contains(err.Error(), "size limit") {
+		t.Fatalf("got %v, want the size limit", err)
+	}
+}

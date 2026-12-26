@@ -51,5 +51,7 @@ type Guest interface {
 type Archiver interface {
 	NativeArchive() bool
 	ExtractArchive(ctx context.Context, id, dest string, r io.Reader, max int64) error
-	PackArchive(ctx context.Context, id, dir string, max int) ([]byte, error)
+	// OpenArchive streams a gzip-compressed tar of dir. Errors about dir
+	// itself come back here; errors while packing come back from Read.
+	OpenArchive(ctx context.Context, id, dir string, max int64) (io.ReadCloser, error)
 }

@@ -439,7 +439,12 @@ func assertNativeArchive(t *testing.T, ctx context.Context, d *Driver, id string
 	if err != nil || string(got) != "native-archive" {
 		t.Fatalf("%q %v", got, err)
 	}
-	packed, err := d.PackArchive(ctx, id, "/workspace/in", 1<<20)
+	rc, err := d.OpenArchive(ctx, id, "/workspace/in", 1<<20)
+	if err != nil {
+		t.Fatal(err)
+	}
+	packed, err := io.ReadAll(rc)
+	rc.Close()
 	if err != nil {
 		t.Fatal(err)
 	}

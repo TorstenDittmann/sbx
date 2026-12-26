@@ -899,7 +899,7 @@ paths:
     get:
       operationId: downloadArchive
       summary: Download a directory as tar.gz
-      description: gzip-compressed tar. When sbx-agent is configured the archive is packed in the agent, so the image does not need tar.
+      description: gzip-compressed tar. When sbx-agent is configured the archive is packed in the agent, so the image does not need tar, and it is streamed while it is built, up to max_archive_bytes (256 MiB by default). An error about the path is a normal error response. An error after the download has started, such as going over the limit, aborts the connection, so a short download never looks complete. Without the agent the archive is built with tar and capped at max_output_bytes.
       parameters:
         - $ref: "#/components/parameters/SandboxID"
         - $ref: "#/components/parameters/Path"
