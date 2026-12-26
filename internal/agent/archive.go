@@ -2,6 +2,7 @@ package agent
 
 import (
 	"archive/tar"
+	"bufio"
 	"bytes"
 	"compress/gzip"
 	"encoding/json"
@@ -214,33 +215,67 @@ func tarPerm(mode int64, fallback os.FileMode) os.FileMode {
 	return os.FileMode(mode) & os.ModePerm
 }
 
+// errArchiveLimit means a packed archive grew past the caller's limit.
+var errArchiveLimit = errors.New("archive exceeds the size limit")
+
 // packGzip returns a gzip-compressed tar of the directory root.
 func packGzip(root string, max int) ([]byte, error) {
+	var buf bytes.Buffer
+	if err := packGzipTo(&buf, root, int64(max)); err != nil {
+		return nil, err
+	}
+	return buf.Bytes(), nil
+}
+
+// packGzipTo writes a gzip-compressed tar of the directory root to w as it
+// walks the tree. It checks root before writing anything, so a bad path
+// fails before the first byte. max > 0 stops it once more than max bytes
+// would be written.
+func packGzipTo(w io.Writer, root string, max int64) error {
 	root = path.Clean(root)
 	st, err := os.Lstat(root)
 	if err != nil {
-		return nil, err
+		return err
 	}
 	if !st.IsDir() || st.Mode()&os.ModeSymlink != 0 {
-		return nil, errors.New("path is not a directory")
+		return errors.New("path is not a directory")
 	}
-	var buf bytes.Buffer
-	gz := gzip.NewWriter(&buf)
+	if max > 0 {
+		w = &limitWriter{w: w, left: max}
+	}
+	gz := gzip.NewWriter(w)
 	tw := tar.NewWriter(gz)
 	count := 0
 	if err := writeTarTree(tw, root, root, &count); err != nil {
-		return nil, err
+		return err
 	}
 	if err := tw.Close(); err != nil {
-		return nil, err
+		return err
 	}
-	if err := gz.Close(); err != nil {
-		return nil, err
+	return gz.Close()
+}
+
+type limitWriter struct {
+	w    io.Writer
+	left int64
+}
+
+func (l *limitWriter) Write(p []byte) (int, error) {
+	if int64(len(p)) > l.left {
+		return 0, errArchiveLimit
 	}
-	if max > 0 && buf.Len() > max {
-		return nil, errors.New("archive exceeds the size limit")
+	l.left -= int64(len(p))
+	return l.w.Write(p)
+}
+
+// frameWriter sends what is written to it as MsgData frames.
+type frameWriter struct{ s *Stream }
+
+func (f frameWriter) Write(p []byte) (int, error) {
+	if err := f.s.Send(MsgData, append([]byte(nil), p...)); err != nil {
+		return 0, err
 	}
-	return buf.Bytes(), nil
+	return len(p), nil
 }
 
 func writeTarTree(tw *tar.Writer, root, dir string, count *int) error {
@@ -381,20 +416,16 @@ func (a *Agent) handleArchiveGet(s *Stream, frame Frame) {
 		a.fail(s, err)
 		return
 	}
-	data, err := packGzip(dir, body.Max)
-	if err != nil {
+	// Stream the archive while it is built, in ChunkSize frames. Flow
+	// control paces this to the host's reader, so memory stays flat however
+	// large the tree is.
+	bw := bufio.NewWriterSize(frameWriter{s}, ChunkSize)
+	if err := packGzipTo(bw, dir, int64(body.Max)); err != nil {
 		a.fail(s, err)
 		return
 	}
-	for len(data) > 0 {
-		n := len(data)
-		if n > ChunkSize {
-			n = ChunkSize
-		}
-		if err := s.Send(MsgData, data[:n]); err != nil {
-			return
-		}
-		data = data[n:]
+	if err := bw.Flush(); err != nil {
+		return
 	}
 	_ = s.Send(MsgOK, []byte(`{}`))
 }

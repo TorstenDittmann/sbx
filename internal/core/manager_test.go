@@ -221,9 +221,14 @@ func TestFilesTemplatesDeleteAndReaper(t *testing.T) {
 	if err := mgr.WriteArchive(ctx, actor, sb.ID, "/workspace", strings.NewReader("not-a-real-tar")); err != nil {
 		t.Fatal(err)
 	}
-	archive, err := mgr.ReadArchive(ctx, actor, sb.ID, "/workspace")
-	if err != nil || string(archive) != "ok\n" {
-		t.Fatalf("%q %v", archive, err)
+	rc, err := mgr.ReadArchive(ctx, actor, sb.ID, "/workspace")
+	if err != nil {
+		t.Fatal(err)
+	}
+	archive, _ := io.ReadAll(rc)
+	rc.Close()
+	if string(archive) != "ok\n" {
+		t.Fatalf("%q", archive)
 	}
 	fd.TruncateExec = true
 	if _, err := mgr.ReadArchive(ctx, actor, sb.ID, "/workspace"); err == nil {

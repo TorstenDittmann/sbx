@@ -434,13 +434,13 @@ func (d *Driver) ExtractArchive(ctx context.Context, id, dest string, r io.Reade
 	return c.ExtractArchive(ctx, dest, r, max)
 }
 
-// PackArchive returns a gzip tar of dir built by the agent.
-func (d *Driver) PackArchive(ctx context.Context, id, dir string, max int) ([]byte, error) {
+// OpenArchive streams a gzip tar of dir as the agent builds it.
+func (d *Driver) OpenArchive(ctx context.Context, id, dir string, max int64) (io.ReadCloser, error) {
 	c, err := d.guest(ctx, id)
 	if err != nil {
 		return nil, guestErr(err)
 	}
-	return c.PackArchive(ctx, dir, max)
+	return c.OpenArchive(ctx, dir, max)
 }
 
 func (d *Driver) DialPort(ctx context.Context, id string, port int) (io.ReadWriteCloser, error) {

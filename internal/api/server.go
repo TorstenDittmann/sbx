@@ -1079,15 +1079,23 @@ func (s *Server) uploadArchive(w http.ResponseWriter, r *http.Request) {
 }
 
 func (s *Server) downloadArchive(w http.ResponseWriter, r *http.Request) {
-	b, err := s.mgr.ReadArchive(r.Context(), actor(r), r.PathValue("id"), r.URL.Query().Get("path"))
+	rc, err := s.mgr.ReadArchive(r.Context(), actor(r), r.PathValue("id"), r.URL.Query().Get("path"))
 	if err != nil {
 		writeManager(w, err)
 		return
 	}
+	defer rc.Close()
 	w.Header().Set("Content-Type", "application/gzip")
 	w.Header().Set("Content-Disposition", "attachment; filename=\"archive.tar.gz\"")
+	w.Header().Set("X-Content-Type-Options", "nosniff")
 	w.WriteHeader(http.StatusOK)
-	_, _ = w.Write(b)
+	if _, err := io.Copy(w, rc); err != nil && r.Context().Err() == nil {
+		// The status is already sent. Abort the connection, so the client
+		// sees a failed download instead of a short gzip that may look
+		// complete.
+		s.log.Warn("archive download failed", "sandbox", r.PathValue("id"), "err", err)
+		panic(http.ErrAbortHandler)
+	}
 }
 
 func (s *Server) logRequests(next http.Handler) http.Handler {
@@ -1103,6 +1111,9 @@ func (s *Server) recover(next http.Handler) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		defer func() {
 			if rec := recover(); rec != nil {
+				if rec == http.ErrAbortHandler {
+					panic(rec)
+				}
 				s.log.Error("panic", "err", rec, "path", r.URL.Path)
 				writeErr(w, http.StatusInternalServerError, "internal", "internal error")
 			}

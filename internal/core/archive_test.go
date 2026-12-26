@@ -36,12 +36,23 @@ func (r *recordingArchive) ExtractArchive(_ context.Context, _, dest string, rd 
 	return r.fail
 }
 
-func (r *recordingArchive) PackArchive(_ context.Context, _, dir string, _ int) ([]byte, error) {
+func (r *recordingArchive) OpenArchive(_ context.Context, _, dir string, max int64) (io.ReadCloser, error) {
 	r.dir = dir
+	r.max = max
 	if r.fail != nil {
 		return nil, r.fail
 	}
-	return []byte{0x1f, 0x8b, 0x08}, nil
+	return io.NopCloser(bytes.NewReader([]byte{0x1f, 0x8b, 0x08})), nil
+}
+
+func readAll(t *testing.T, rc io.ReadCloser) []byte {
+	t.Helper()
+	defer rc.Close()
+	b, err := io.ReadAll(rc)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return b
 }
 
 func TestNativeArchiveSkipsTar(t *testing.T) {
@@ -70,9 +81,13 @@ func TestNativeArchiveSkipsTar(t *testing.T) {
 	if rec.dest != "/workspace/in" || string(rec.body) != string(raw) || rec.max != int64(cfg.Limits.MaxArchiveBytes) {
 		t.Fatalf("extract dest %s max %d body %q", rec.dest, rec.max, rec.body)
 	}
-	packed, err := mgr.ReadArchive(ctx, actor, sb.ID, "/workspace/in")
-	if err != nil || len(packed) != 3 || rec.dir != "/workspace/in" {
-		t.Fatalf("%q %s %v", packed, rec.dir, err)
+	rc, err := mgr.ReadArchive(ctx, actor, sb.ID, "/workspace/in")
+	if err != nil {
+		t.Fatal(err)
+	}
+	// Downloads share the archive limit with uploads, not max_output_bytes.
+	if packed := readAll(t, rc); len(packed) != 3 || rec.dir != "/workspace/in" || rec.max != int64(cfg.Limits.MaxArchiveBytes) {
+		t.Fatalf("%q %s max %d", packed, rec.dir, rec.max)
 	}
 	rec.fail = io.ErrClosedPipe
 	err = mgr.WriteArchive(ctx, actor, sb.ID, "/workspace/in", bytes.NewReader(raw))
