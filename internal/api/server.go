@@ -4,6 +4,7 @@ package api
 import (
 	"bufio"
 	"context"
+	"crypto/subtle"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -200,7 +201,29 @@ func (s *Server) ready(w http.ResponseWriter, r *http.Request) {
 	s.health(w, r)
 }
 
+// metricsAllowed reports whether r may read /metrics: with
+// auth.public_metrics, with auth.metrics_token as a bearer token, or with an
+// admin API key.
+func (s *Server) metricsAllowed(r *http.Request) bool {
+	auth := s.mgr.Config().Auth
+	if auth.PublicMetrics {
+		return true
+	}
+	scheme, bearer, _ := strings.Cut(r.Header.Get("Authorization"), " ")
+	if auth.MetricsToken != "" && strings.EqualFold(scheme, "Bearer") &&
+		subtle.ConstantTimeCompare([]byte(bearer), []byte(auth.MetricsToken)) == 1 {
+		return true
+	}
+	key, err := s.authenticate(r)
+	return err == nil && key.HasScope("admin")
+}
+
 func (s *Server) metrics(w http.ResponseWriter, r *http.Request) {
+	if !s.metricsAllowed(r) {
+		w.Header().Set("WWW-Authenticate", `Bearer realm="sbx metrics"`)
+		writeErr(w, http.StatusUnauthorized, "unauthorized", "metrics need auth.metrics_token or an admin API key (or set auth.public_metrics)")
+		return
+	}
 	counts, err := s.mgr.Store().CountByStatus(r.Context())
 	if err != nil {
 		http.Error(w, "metrics unavailable", http.StatusInternalServerError)

@@ -136,6 +136,14 @@ type WebhookConfig struct {
 // AuthConfig optionally pins the first API key.
 type AuthConfig struct {
 	BootstrapKey string
+	// MetricsToken lets a scraper read /metrics with
+	// "Authorization: Bearer <token>" without an API key. An admin API key
+	// works too.
+	MetricsToken string
+	// PublicMetrics serves /metrics without any authentication, as before.
+	// The metrics list every sandbox id on the node, and an id plus a
+	// public port is enough to reach a public path preview.
+	PublicMetrics bool
 }
 
 // NetworkConfig is the operator network policy. Sandbox and API-key settings
@@ -344,7 +352,9 @@ type fileLimits struct {
 }
 
 type fileAuth struct {
-	BootstrapKey *string `yaml:"bootstrap_key"`
+	BootstrapKey  *string `yaml:"bootstrap_key"`
+	MetricsToken  *string `yaml:"metrics_token"`
+	PublicMetrics *bool   `yaml:"public_metrics"`
 }
 
 type fileNetwork struct {
@@ -455,6 +465,8 @@ func (f fileConfig) apply(cfg *Config) {
 	}
 	if a := f.Auth; a != nil {
 		setString(&cfg.Auth.BootstrapKey, a.BootstrapKey)
+		setString(&cfg.Auth.MetricsToken, a.MetricsToken)
+		setBool(&cfg.Auth.PublicMetrics, a.PublicMetrics)
 	}
 	if n := f.Network; n != nil {
 		setString(&cfg.Network.DefaultMode, n.DefaultMode)
@@ -504,6 +516,8 @@ func applyEnv(cfg *Config) {
 	envInt(&cfg.Firecracker.UID, "SBX_FIRECRACKER_UID")
 	envInt(&cfg.Firecracker.GID, "SBX_FIRECRACKER_GID")
 	envString(&cfg.Auth.BootstrapKey, "SBX_BOOTSTRAP_KEY")
+	envString(&cfg.Auth.MetricsToken, "SBX_METRICS_TOKEN")
+	envBool(&cfg.Auth.PublicMetrics, "SBX_PUBLIC_METRICS")
 	envInt(&cfg.Limits.DefaultTTLSeconds, "SBX_DEFAULT_TTL_SECONDS")
 	envInt(&cfg.Limits.MaxTTLSeconds, "SBX_MAX_TTL_SECONDS")
 	envInt(&cfg.Limits.MaxSandboxesPerKey, "SBX_MAX_SANDBOXES_PER_KEY")

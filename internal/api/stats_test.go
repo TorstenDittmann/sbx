@@ -63,7 +63,7 @@ func TestSandboxStats(t *testing.T) {
 		t.Fatalf("%+v", st)
 	}
 
-	resp = h.do(t, http.MethodGet, "/metrics", "", nil)
+	resp = h.do(t, http.MethodGet, "/metrics", h.key, nil)
 	raw, _ := io.ReadAll(resp.Body)
 	for _, want := range []string{
 		`sbx_sandbox_cpu_seconds_total{sandbox="` + created.ID + `",backend="docker"} 1.5`,
@@ -90,7 +90,7 @@ func TestSandboxStats(t *testing.T) {
 	if resp.StatusCode != http.StatusBadGateway {
 		t.Fatalf("driver error %s", resp.Status)
 	}
-	resp = h.do(t, http.MethodGet, "/metrics", "", nil)
+	resp = h.do(t, http.MethodGet, "/metrics", h.key, nil)
 	raw, _ = io.ReadAll(resp.Body)
 	if resp.StatusCode != http.StatusOK || strings.Contains(string(raw), `sandbox="`+created.ID) {
 		t.Fatalf("failed sample should be skipped: %s %s", resp.Status, raw)

@@ -114,8 +114,25 @@ These proxies pass `Host` as is, so leave `network.trust_forwarded_host` off. Tu
 |---|---|
 | `GET /healthz` | Liveness. `200` while the configured backend answers, `503` otherwise. |
 | `GET /readyz` | Readiness. `503` until startup reconcile has adopted or retired sandboxes from the last run, and while the backend does not answer. |
-| `GET /metrics` | Prometheus text format. No authentication. |
+| `GET /metrics` | Prometheus text format. Needs `auth.metrics_token` (`SBX_METRICS_TOKEN`) as a bearer token or an admin API key, unless `auth.public_metrics` (`SBX_PUBLIC_METRICS`) is true. |
 | `GET /` | Name and version. |
+
+The metrics list every sandbox id on the node, and an id plus a public port reaches a public path preview, so `/metrics` is not open by default. Give Prometheus a token:
+
+```yaml
+auth:
+  metrics_token: replace-with-a-long-random-string
+```
+
+```yaml
+# prometheus.yml
+scrape_configs:
+  - job_name: sbx
+    authorization:
+      credentials: replace-with-a-long-random-string
+    static_configs:
+      - targets: ["sbx:8080"]
+```
 
 Metrics include `sbx_info`, `sbx_sandboxes` (by status), `sbx_sandbox_creates_total`, `sbx_sandbox_deletes_total`, `sbx_sandbox_reaped_total`, `sbx_execs_total`, `sbx_exec_errors_total`, `sbx_file_ops_total`, `sbx_image_builds_total`, and `sbx_image_gc_removed_total`.
 

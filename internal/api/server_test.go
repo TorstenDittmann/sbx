@@ -114,7 +114,7 @@ func TestAuthAndPublicRoutes(t *testing.T) {
 	if resp.StatusCode != 200 {
 		t.Fatal(resp.Status)
 	}
-	resp = h.do(t, http.MethodGet, "/metrics", "", nil)
+	resp = h.do(t, http.MethodGet, "/metrics", h.key, nil)
 	raw, _ := io.ReadAll(resp.Body)
 	if !strings.Contains(string(raw), "sbx_sandboxes") {
 		t.Fatalf("metrics %s", raw)
