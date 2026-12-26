@@ -29,7 +29,7 @@ func (s *Server) proxyPublicPath(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	prefix := "/p/" + sandboxID + "/" + strconv.Itoa(port)
-	ok, fromQuery := s.previewAllowed(r, pv)
+	ok, fromQuery, anonymous := s.previewAllowed(r, pv)
 	if !ok {
 		writeErr(w, http.StatusUnauthorized, "unauthorized", "preview requires a token or API key")
 		return
@@ -40,7 +40,7 @@ func (s *Server) proxyPublicPath(w http.ResponseWriter, r *http.Request) {
 	// Path previews of every sandbox share the server origin, so a cookie
 	// one sandbox set could be read by another. Only host previews, which
 	// each get their own origin, forward the browser's cookies.
-	s.servePreview(w, r, pv, prefix, false, false)
+	s.servePreview(w, r, pv, prefix, false, false, !anonymous)
 }
 
 // routePreviewHost serves <port>-sbx-<id>.<preview_domain> before the API mux.
@@ -65,7 +65,7 @@ func (s *Server) routePreviewHost(next http.Handler) http.Handler {
 		if refuseKeyInPreviewURL(w, r) {
 			return
 		}
-		ok, fromQuery := s.previewAllowed(r, pv)
+		ok, fromQuery, anonymous := s.previewAllowed(r, pv)
 		if !ok {
 			writeErr(w, http.StatusUnauthorized, "unauthorized", "preview requires a token or API key")
 			return
@@ -73,7 +73,7 @@ func (s *Server) routePreviewHost(next http.Handler) http.Handler {
 		if fromQuery != "" && s.exchangePreviewToken(w, r, fromQuery, "/") {
 			return
 		}
-		s.servePreview(w, r, pv, "", false, true)
+		s.servePreview(w, r, pv, "", false, true, !anonymous)
 	})
 }
 
@@ -84,29 +84,31 @@ const previewCookie = "sbx_preview"
 // previewAllowed reports whether r may open pv. fromQuery is the token when
 // it was accepted from the ?token= query parameter, so the caller can swap
 // it for a cookie.
-func (s *Server) previewAllowed(r *http.Request, pv core.Preview) (ok bool, fromQuery string) {
-	if pv.Public && s.mgr.Config().Network.AllowPublicPreviews {
-		return true, ""
-	}
+func (s *Server) previewAllowed(r *http.Request, pv core.Preview) (ok bool, fromQuery string, anonymous bool) {
 	if s.mgr.PreviewTokenOK(pv, r.Header.Get("X-Sbx-Preview-Token")) {
-		return true, ""
+		return true, "", false
 	}
 	if token := r.URL.Query().Get("token"); s.mgr.PreviewTokenOK(pv, token) {
-		return true, token
+		return true, token, false
 	}
 	// A sandbox app could set a same-named cookie for another path, so
 	// every value the browser sent is tried.
 	for _, c := range r.Cookies() {
 		if c.Name == previewCookie && s.mgr.PreviewTokenOK(pv, c.Value) {
-			return true, ""
+			return true, "", false
 		}
 	}
-	key, err := s.authenticate(r)
-	if err != nil || !key.HasScope("sandbox") {
-		return false, ""
+	if key, err := s.authenticate(r); err == nil && key.HasScope("sandbox") {
+		if _, err := s.mgr.Get(r.Context(), actorOf(key), pv.SandboxID); err == nil {
+			return true, "", false
+		}
 	}
-	_, err = s.mgr.Get(r.Context(), actorOf(key), pv.SandboxID)
-	return err == nil, ""
+	// Checked last, so a visitor who holds the token or a key is not taken
+	// for an anonymous one: only they may wake a sleeping sandbox.
+	if pv.Public && s.mgr.Config().Network.AllowPublicPreviews {
+		return true, "", true
+	}
+	return false, "", false
 }
 
 // exchangePreviewToken stores token in an HttpOnly cookie scoped to path. A
@@ -146,7 +148,7 @@ func filterCookies(header string) string {
 	return strings.Join(keep, "; ")
 }
 
-func (s *Server) servePreview(w http.ResponseWriter, r *http.Request, pv core.Preview, prefix string, ownerOnly, forwardCookies bool) {
+func (s *Server) servePreview(w http.ResponseWriter, r *http.Request, pv core.Preview, prefix string, ownerOnly, forwardCookies, wake bool) {
 	// A path preview runs sandbox code on the API and dashboard origin. A
 	// service worker registered there could take over /ui/ and read every
 	// key typed into it, so path previews may not register one.
@@ -166,7 +168,7 @@ func (s *Server) servePreview(w http.ResponseWriter, r *http.Request, pv core.Pr
 	if ownerOnly {
 		conn, _, err = s.mgr.DialPreview(r.Context(), actor(r), pv.SandboxID, pv.ID)
 	} else {
-		conn, _, err = s.mgr.OpenPreview(r.Context(), pv.SandboxID, pv.ID)
+		conn, _, err = s.mgr.OpenPreview(r.Context(), pv.SandboxID, pv.ID, wake)
 	}
 	if err != nil {
 		writeManager(w, err)

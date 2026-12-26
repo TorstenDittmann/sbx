@@ -43,6 +43,10 @@ func FormatBytes(n int) string {
 	return strconv.Itoa(n) + " bytes"
 }
 
+func unavailable(msg string) error {
+	return &OpError{Status: 503, Code: "unavailable", Msg: msg}
+}
+
 func unsupported(msg string) error {
 	return &OpError{Status: 400, Code: "unsupported", Msg: msg}
 }
