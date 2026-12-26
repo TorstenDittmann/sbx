@@ -481,8 +481,10 @@ func (m *Manager) DialPreview(ctx context.Context, actor Actor, sandboxID, previ
 }
 
 // OpenPreview dials a preview after the HTTP layer has authorized it.
-// It does not check which API key owns the sandbox.
-func (m *Manager) OpenPreview(ctx context.Context, sandboxID, previewID string) (io.ReadWriteCloser, Preview, error) {
+// It does not check which API key owns the sandbox. wake says whether the
+// request may resume a paused or hibernated sandbox; the HTTP layer passes
+// false for anonymous visitors of a public preview.
+func (m *Manager) OpenPreview(ctx context.Context, sandboxID, previewID string, wake bool) (io.ReadWriteCloser, Preview, error) {
 	sb, err := m.store.GetSandbox(ctx, sandboxID)
 	if errors.Is(err, store.ErrNotFound) {
 		return nil, Preview{}, notFound("sandbox not found")
@@ -490,8 +492,12 @@ func (m *Manager) OpenPreview(ctx context.Context, sandboxID, previewID string) 
 	if err != nil {
 		return nil, Preview{}, err
 	}
-	if sb, err = m.autoWake(ctx, sb); err != nil {
-		return nil, Preview{}, err
+	if wake || m.cfg.Network.PublicPreviewsWake {
+		if sb, err = m.autoWake(ctx, sb); err != nil {
+			return nil, Preview{}, err
+		}
+	} else if (sb.Status == "paused" || sb.Status == "hibernated") && autoResumes(sb) {
+		return nil, Preview{}, unavailable("sandbox is asleep; open the preview with its token or an API key to wake it")
 	}
 	if sb.Status == "paused" {
 		return nil, Preview{}, conflict("sandbox is paused")

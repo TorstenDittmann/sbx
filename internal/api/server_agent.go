@@ -298,7 +298,7 @@ func (s *Server) proxyPreview(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	prefix := "/v1/sandboxes/" + r.PathValue("id") + "/previews/" + pv.ID
-	s.servePreview(w, r, pv, prefix, true, false)
+	s.servePreview(w, r, pv, prefix, true, false, true)
 }
 
 // refuseKeyInPreviewURL rejects a browser navigation to any preview that
