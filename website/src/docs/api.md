@@ -50,7 +50,7 @@ These routes need no key.
 | `GET /ui/` | The [dashboard](/docs/dashboard). Static files; sign-in uses an API key. |
 | `GET /healthz` | `{"status", "version", "backend", "docker"}`. `503` when the backend does not answer. |
 | `GET /readyz` | Same body. `503` until startup reconcile finishes. |
-| `GET /metrics` | Prometheus text. |
+| `GET /metrics` | Prometheus text. Needs `auth.metrics_token` or an admin key unless `auth.public_metrics` is set. |
 | `GET /openapi.yaml` | The OpenAPI document. |
 
 ## Sandboxes

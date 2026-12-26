@@ -48,6 +48,9 @@ auth:
 # sbx setup gvisor|kata|firecracker prepares host assets. --apply downloads them.
 # Optional. When set, the first boot uses this key instead of generating one.
   # bootstrap_key: sbx_replace_me
+  # Bearer token for Prometheus on /metrics. An admin API key works too.
+  # metrics_token: replace-with-a-long-random-string
+  # public_metrics: false
 
 # Sandboxes stay offline until default_mode is full or allow.
 # See docs/NETWORK.md for previews, Traefik, Caddy, and Dokploy.
