@@ -119,7 +119,7 @@ It returns `201` after a build and `200` with `cached: true` when the image alre
 
 ### Builds and permissions
 
-Build steps run as root in Docker's builder, with the daemon's default network, not the sandbox network policy. For that reason a build needs an **admin key** unless the operator sets `builds.allow_sandbox_keys: true` (`SBX_BUILDS_ALLOW_SANDBOX_KEYS`). A sandbox key gets `403 forbidden` for:
+Build steps run as root in Docker's builder. By default they run on the sbx bridge behind the same egress baseline as a `network: full` sandbox: the internet works, so `apk add` and `pip install` do, but cloud metadata and private ranges are refused unless `network.private_allow` lists them. A key's own egress rules do not apply to builds. `builds.network` (`SBX_BUILD_NETWORK`) can be `none` for steps that need no network, or `bridge` for Docker's default bridge without sbx filtering, which was the behaviour before. Because steps run as root and are cached for everyone, a build needs an **admin key** unless the operator sets `builds.allow_sandbox_keys: true` (`SBX_BUILDS_ALLOW_SANDBOX_KEYS`). A sandbox key gets `403 forbidden` for:
 
 - `POST /v1/builds`
 - a create with `steps`

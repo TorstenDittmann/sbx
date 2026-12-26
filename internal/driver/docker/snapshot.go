@@ -104,7 +104,7 @@ func (d *Driver) Snapshot(ctx context.Context, id string, spec driver.SnapshotSp
 	go func() {
 		pw.CloseWithError(d.writeSnapshotContext(ctx, id, []byte(dockerfile), spec.Workspace, pw))
 	}()
-	steps, err := d.client.ImageBuildContext(ctx, spec.Tag, pr)
+	steps, err := d.client.ImageBuildContext(ctx, spec.Tag, pr, "none")
 	_ = pr.CloseWithError(errors.New("build finished"))
 	// On success the last step is the tagged result. A failed build never
 	// printed the failing step, so every recorded step is an intermediate.
@@ -156,7 +156,7 @@ func (d *Driver) snapshotFromOrigin(ctx context.Context, id string, spec driver.
 	go func() {
 		pw.CloseWithError(d.writeSnapshotContext(ctx, id, []byte(df.String()), spec.Workspace, pw))
 	}()
-	steps, err := d.client.ImageBuildContext(ctx, spec.Tag, pr)
+	steps, err := d.client.ImageBuildContext(ctx, spec.Tag, pr, "none")
 	_ = pr.CloseWithError(errors.New("build finished"))
 	if err == nil && len(steps) > 0 {
 		steps = steps[:len(steps)-1]

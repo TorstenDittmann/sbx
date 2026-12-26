@@ -128,6 +128,7 @@ List values in environment variables are comma-separated.
 | Key | Env | Default | Meaning |
 |---|---|---|---|
 | `builds.allow_sandbox_keys` | `SBX_BUILDS_ALLOW_SANDBOX_KEYS` | `false` | Let sandbox keys run [build steps](/docs/templates/#builds-and-permissions). |
+| `builds.network` | `SBX_BUILD_NETWORK` | `sandbox` | Where build steps run. `sandbox` is the sbx bridge behind the egress baseline (metadata and private ranges blocked, `network.private_allow` honored). `none` gives steps no network. `bridge` is Docker's default bridge with no sbx filtering. |
 | `builds.timeout_seconds` | `SBX_BUILD_TIMEOUT_SECONDS` | `1200` | Longest a single image build may take. |
 | `builds.retain_unused_seconds` | `SBX_BUILD_RETAIN_UNUSED_SECONDS` | `604800` | How long a built image no template or live sandbox needs is kept after its last use. `0` keeps images forever; otherwise at least 3600. See [cleanup](/docs/templates/#cleanup). |
 

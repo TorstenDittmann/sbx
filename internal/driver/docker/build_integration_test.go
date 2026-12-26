@@ -59,3 +59,32 @@ func TestIntegrationBuildImage(t *testing.T) {
 		t.Fatalf("err = %v", err)
 	}
 }
+
+// RUN steps on the default build network reach the internet but not cloud
+// metadata or private ranges, the same as a network=full sandbox.
+func TestIntegrationBuildNetwork(t *testing.T) {
+	if os.Getenv("SBX_INTEGRATION") != "1" {
+		t.Skip("set SBX_INTEGRATION=1 to run against a Docker daemon")
+	}
+	d, err := New(Options{Name: "docker", ReadOnlyRootfs: true, UID: 1000, GID: 1000, MaxOutputBytes: 1 << 20})
+	if err != nil {
+		t.Fatal(err)
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Minute)
+	defer cancel()
+	tag := "sbx-template:net" + strings.ToLower(id.RecordID())[:8]
+	t.Cleanup(func() { _ = exec.Command("docker", "rmi", "-f", tag).Run() })
+	err = d.BuildImage(ctx, driver.BuildSpec{
+		Tag: tag, Base: "alpine:3.20", TimeoutSeconds: 240,
+		Run: []string{
+			// The internet works (this is what apk and pip need)...
+			"wget -q -T 20 -O /dev/null https://dl-cdn.alpinelinux.org/alpine/",
+			// ...metadata and private ranges do not.
+			"if nc -z -w 3 169.254.169.254 80; then echo metadata reachable; exit 1; fi",
+			"if nc -z -w 3 10.0.0.1 80; then echo private range reachable; exit 1; fi",
+		},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+}

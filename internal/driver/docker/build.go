@@ -51,13 +51,37 @@ func (d *Driver) BuildImage(ctx context.Context, spec driver.BuildSpec) error {
 	if err := d.ensureImage(ctx, spec.Base, spec.Registry, spec.ForcePull); err != nil {
 		return err
 	}
-	if err := d.client.ImageBuild(ctx, spec.Tag, dockerfile); err != nil {
+	network, err := d.buildNetwork(ctx, spec.Network)
+	if err != nil {
+		return err
+	}
+	if err := d.client.ImageBuild(ctx, spec.Tag, dockerfile, network); err != nil {
 		if errors.Is(ctx.Err(), context.DeadlineExceeded) {
 			return fmt.Errorf("%w: build timed out after %ds", driver.ErrImage, spec.TimeoutSeconds)
 		}
 		return fmt.Errorf("%w: %s", driver.ErrImage, err.Error())
 	}
 	return nil
+}
+
+// buildNetwork returns the builder's networkmode for a build network. The
+// sandbox network is the sbx bridge with the egress baseline in front of it,
+// so RUN steps cannot reach cloud metadata or private ranges unless the
+// operator allowed them for sandboxes too.
+func (d *Driver) buildNetwork(ctx context.Context, network string) (string, error) {
+	switch network {
+	case "", driver.BuildNetSandbox:
+		if err := d.ensureFullNetwork(ctx); err != nil {
+			return "", fmt.Errorf("%w: build network: %s", driver.ErrImage, err.Error())
+		}
+		return sandboxNetwork, nil
+	case driver.BuildNetNone:
+		return "none", nil
+	case driver.BuildNetBridge:
+		return "", nil
+	default:
+		return "", fmt.Errorf("%w: unknown build network %q", driver.ErrImage, network)
+	}
 }
 
 // PullImage pulls ref with auth whether or not the daemon has it.
@@ -83,8 +107,10 @@ func renderDockerfile(spec driver.BuildSpec) ([]byte, error) {
 	return b.Bytes(), nil
 }
 
-// ImageBuild sends a context that holds only a Dockerfile and tags the result.
-func (c *Client) ImageBuild(ctx context.Context, tag string, dockerfile []byte) error {
+// ImageBuild sends a context that holds only a Dockerfile and tags the
+// result. network is the builder's networkmode for RUN steps; empty is the
+// daemon's default.
+func (c *Client) ImageBuild(ctx context.Context, tag string, dockerfile []byte, network string) error {
 	var ctxTar bytes.Buffer
 	tw := tar.NewWriter(&ctxTar)
 	if err := tw.WriteHeader(&tar.Header{Name: "Dockerfile", Mode: 0o644, Size: int64(len(dockerfile)), ModTime: time.Unix(0, 0)}); err != nil {
@@ -96,14 +122,14 @@ func (c *Client) ImageBuild(ctx context.Context, tag string, dockerfile []byte) 
 	if err := tw.Close(); err != nil {
 		return err
 	}
-	_, err := c.ImageBuildContext(ctx, tag, &ctxTar)
+	_, err := c.ImageBuildContext(ctx, tag, &ctxTar, network)
 	return err
 }
 
 // ImageBuildContext sends body as the build context and tags the result.
 // body is a tar stream with a Dockerfile at its root. It returns the image
 // each step produced, in order; the last one is the tagged result.
-func (c *Client) ImageBuildContext(ctx context.Context, tag string, body io.Reader) ([]string, error) {
+func (c *Client) ImageBuildContext(ctx context.Context, tag string, body io.Reader, network string) ([]string, error) {
 	if err := c.ensure(); err != nil {
 		return nil, err
 	}
@@ -112,6 +138,9 @@ func (c *Client) ImageBuildContext(ctx context.Context, tag string, body io.Read
 	q.Set("rm", "1")
 	q.Set("forcerm", "1")
 	q.Set("labels", `{"sbx.build":"1"}`)
+	if network != "" {
+		q.Set("networkmode", network)
+	}
 	req, err := http.NewRequestWithContext(ctx, http.MethodPost, "http://docker"+c.path("/build")+"?"+q.Encode(), body)
 	if err != nil {
 		return nil, err
