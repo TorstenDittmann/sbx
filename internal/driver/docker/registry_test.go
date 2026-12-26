@@ -55,7 +55,7 @@ func TestBuildPullsBaseWithAuth(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	d := NewWithClient(Options{Name: "docker"}, cli)
+	d := NewWithClient(Options{Name: "docker", ScriptRunner: func(context.Context, string) error { return nil }}, cli)
 	auth := &driver.RegistryAuth{Server: driver.DockerHub, IdentityToken: "tok"}
 	// The fake daemon has no /build handler, so only the pull is checked.
 	_ = d.BuildImage(context.Background(), driver.BuildSpec{Tag: "sbx-template:x", Base: "acme/private:1", Run: []string{"true"}, Registry: auth})

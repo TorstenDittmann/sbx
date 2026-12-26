@@ -172,7 +172,7 @@ func (m *Manager) buildImage(ctx context.Context, actor Actor, backend, base str
 	// A client that disconnects should not cancel a build other creates wait on.
 	err = b.BuildImage(context.WithoutCancel(ctx), driver.BuildSpec{
 		Tag: tag, Base: base, Run: scripts, TimeoutSeconds: m.cfg.Builds.TimeoutSeconds,
-		Registry: acc.auth, ForcePull: acc.force,
+		Registry: acc.auth, ForcePull: acc.force, Network: m.cfg.Builds.Network,
 	})
 	if err != nil {
 		return "", imageAccess{}, false, m.asDriver(err)

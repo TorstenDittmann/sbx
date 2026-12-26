@@ -49,6 +49,11 @@ auth:
 # Optional. When set, the first boot uses this key instead of generating one.
   # bootstrap_key: sbx_replace_me
 
+# builds:
+#   # Where template build steps run: sandbox (sbx bridge behind the egress
+#   # baseline, the default), none, or bridge (Docker's default, unfiltered).
+#   network: sandbox
+
 # Sandboxes stay offline until default_mode is full or allow.
 # See docs/NETWORK.md for previews, Traefik, Caddy, and Dokploy.
 network:

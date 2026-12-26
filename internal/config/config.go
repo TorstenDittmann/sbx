@@ -119,6 +119,12 @@ type BuildConfig struct {
 	AllowSandboxKeys    bool
 	TimeoutSeconds      int
 	RetainUnusedSeconds int
+	// Network is where template RUN steps run: "sandbox" (the default) uses
+	// the sbx bridge, so the egress baseline (metadata and private ranges
+	// blocked, network.private_allow honored) applies as it does to a
+	// network=full sandbox; "none" gives steps no network; "bridge" is
+	// Docker's default bridge with no sbx filtering, as before.
+	Network string
 }
 
 // WebhookConfig controls lifecycle event webhooks. Deliveries come from the
@@ -219,6 +225,7 @@ func Default() Config {
 		Builds: BuildConfig{
 			TimeoutSeconds:      1200,
 			RetainUnusedSeconds: 7 * 86400,
+			Network:             "sandbox",
 		},
 		Webhooks: WebhookConfig{
 			MaxPerKey:      10,
@@ -285,9 +292,10 @@ func (r fileRegistry) resolve() (Registry, error) {
 }
 
 type fileBuilds struct {
-	AllowSandboxKeys    *bool `yaml:"allow_sandbox_keys"`
-	TimeoutSeconds      *int  `yaml:"timeout_seconds"`
-	RetainUnusedSeconds *int  `yaml:"retain_unused_seconds"`
+	AllowSandboxKeys    *bool   `yaml:"allow_sandbox_keys"`
+	TimeoutSeconds      *int    `yaml:"timeout_seconds"`
+	RetainUnusedSeconds *int    `yaml:"retain_unused_seconds"`
+	Network             *string `yaml:"network"`
 }
 
 type fileWebhooks struct {
@@ -447,6 +455,7 @@ func (f fileConfig) apply(cfg *Config) {
 		setBool(&cfg.Builds.AllowSandboxKeys, b.AllowSandboxKeys)
 		setInt(&cfg.Builds.TimeoutSeconds, b.TimeoutSeconds)
 		setInt(&cfg.Builds.RetainUnusedSeconds, b.RetainUnusedSeconds)
+		setString(&cfg.Builds.Network, b.Network)
 	}
 	if wh := f.Webhooks; wh != nil {
 		setBool(&cfg.Webhooks.AllowPrivate, wh.AllowPrivate)
@@ -530,6 +539,7 @@ func applyEnv(cfg *Config) {
 	envBool(&cfg.Builds.AllowSandboxKeys, "SBX_BUILDS_ALLOW_SANDBOX_KEYS")
 	envInt(&cfg.Builds.TimeoutSeconds, "SBX_BUILD_TIMEOUT_SECONDS")
 	envInt(&cfg.Builds.RetainUnusedSeconds, "SBX_BUILD_RETAIN_UNUSED_SECONDS")
+	envString(&cfg.Builds.Network, "SBX_BUILD_NETWORK")
 	envBool(&cfg.Webhooks.AllowPrivate, "SBX_WEBHOOKS_ALLOW_PRIVATE")
 	envInt(&cfg.Webhooks.MaxPerKey, "SBX_WEBHOOKS_MAX_PER_KEY")
 	envInt(&cfg.Webhooks.TimeoutSeconds, "SBX_WEBHOOK_TIMEOUT_SECONDS")
@@ -613,6 +623,11 @@ func (c Config) Validate() error {
 	}
 	if c.Builds.TimeoutSeconds < 1 {
 		return fmt.Errorf("builds.timeout_seconds must be >= 1")
+	}
+	switch c.Builds.Network {
+	case "sandbox", "none", "bridge":
+	default:
+		return fmt.Errorf("builds.network must be sandbox, none, or bridge, got %q", c.Builds.Network)
 	}
 	if c.Builds.RetainUnusedSeconds != 0 && c.Builds.RetainUnusedSeconds < 3600 {
 		return fmt.Errorf("builds.retain_unused_seconds must be 0 (keep forever) or >= 3600")

@@ -289,7 +289,17 @@ type BuildSpec struct {
 	// Registry and ForcePull apply to Base, as in SandboxSpec.
 	Registry  *RegistryAuth
 	ForcePull bool
+	// Network is where RUN steps run: BuildNetSandbox (also the zero value),
+	// BuildNetNone, or BuildNetBridge.
+	Network string
 }
+
+// Build networks. See config.BuildConfig.Network.
+const (
+	BuildNetSandbox = "sandbox"
+	BuildNetNone    = "none"
+	BuildNetBridge  = "bridge"
+)
 
 // Builder is implemented by drivers that can build and cache images.
 type Builder interface {

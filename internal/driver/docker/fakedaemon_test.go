@@ -43,8 +43,10 @@ type fakeDaemon struct {
 	imageLabels map[string]map[string]string
 	commits     []fakeCommit
 	builds      map[string][]string
-	execCmds    [][]string
-	workspace   []byte
+	// buildNetworks is the networkmode of each /build, by tag.
+	buildNetworks map[string]string
+	execCmds      [][]string
+	workspace     []byte
 	// buildSteps are step image ids /build reports, and buildErr fails it.
 	buildSteps []string
 	buildErr   string
@@ -225,6 +227,10 @@ func (f *fakeDaemon) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		tag := r.URL.Query().Get("t")
 		f.mu.Lock()
 		f.builds[tag] = names
+		if f.buildNetworks == nil {
+			f.buildNetworks = map[string]string{}
+		}
+		f.buildNetworks[tag] = r.URL.Query().Get("networkmode")
 		steps, fail := f.buildSteps, f.buildErr
 		if fail == "" {
 			f.images[tag] = true
