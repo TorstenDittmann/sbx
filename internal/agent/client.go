@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"io"
 	"net"
+	"slices"
 	"time"
 )
 
@@ -38,6 +39,15 @@ func Handshake(ctx context.Context, conn io.ReadWriteCloser, token string) (*Cli
 		return nil, fmt.Errorf("unexpected handshake frame %d", frame.Type)
 	}
 	mux := NewMux(conn, true)
+	var hello HelloOK
+	if json.Unmarshal(frame.Data, &hello) == nil && slices.Contains(hello.Caps, "window") {
+		// Agree to flow control before any stream exists, so both ends
+		// count every stream from its first frame.
+		if err := WriteFrame(conn, 0, MsgWindow, nil); err != nil {
+			return nil, err
+		}
+		mux.EnableWindow()
+	}
 	go mux.ReadLoop(conn)
 	return &Client{mux: mux, closer: conn}, nil
 }

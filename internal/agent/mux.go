@@ -3,12 +3,14 @@ package agent
 import (
 	"bufio"
 	"context"
+	"encoding/binary"
 	"errors"
 	"io"
 	"sync"
 )
 
-// Limits on what a client stream may queue before its reader takes it.
+// Limits on what a client stream may queue before its reader takes it, when
+// the agent does not speak flow control.
 // The host's read loop serves every stream of a sandbox, so it must never
 // wait on one slow reader, such as a browser that stops reading a preview:
 // that would stall exec, files, and terminals for the whole sandbox. A
@@ -17,6 +19,20 @@ var (
 	maxQueuedBytes  = 4 << 20
 	maxQueuedFrames = 4096
 )
+
+// Flow control. When both ends speak it (the agent lists "window" in its
+// hello and the host answers with a MsgWindow frame on stream 0), each
+// stream may have at most streamWindow bytes in flight in each direction.
+// A receiver grants more with MsgWindow frames as its reader takes frames,
+// and a sender waits in Send until it has credit. That keeps one slow
+// stream from stalling the connection in either direction: an upload to a
+// slow disk in the guest no longer blocks the agent's read loop, and a
+// slow browser on a preview or archive download no longer makes the host
+// reset the stream. Each frame costs its payload plus frameCost, so a
+// stream of tiny frames is bounded too.
+var streamWindow = 2 << 20
+
+const frameCost = 64
 
 // ErrStreamOverflow means a client stream's reader fell too far behind and
 // the stream was reset.
@@ -42,6 +58,9 @@ type Mux struct {
 	// maxQueuedFrames when the mux is made.
 	maxBytes  int
 	maxFrames int
+	// window is the per-stream window, or 0 when the peer does not speak
+	// flow control.
+	window int
 }
 
 // Stream is one multiplexed conversation.
@@ -60,8 +79,17 @@ type Stream struct {
 	qmu      sync.Mutex
 	q        []Frame
 	qBytes   int
+	qCost    int
 	ready    chan struct{}
 	overflow bool
+	// consumed is what the reader has taken since the last grant.
+	consumed int
+
+	// credit is what this side may still send; it can go negative by one
+	// frame. creditc is signalled when the peer grants more.
+	cmu     sync.Mutex
+	credit  int
+	creditc chan struct{}
 }
 
 // NewMux wraps w. client muxes allocate stream ids; server muxes do not.
@@ -74,6 +102,14 @@ func NewMux(w io.Writer, client bool) *Mux {
 		maxBytes:  maxQueuedBytes,
 		maxFrames: maxQueuedFrames,
 	}
+}
+
+// EnableWindow turns on flow control for streams made from now on. Call it
+// before the first stream exists, once both ends have agreed to it.
+func (m *Mux) EnableWindow() {
+	m.mu.Lock()
+	m.window = streamWindow
+	m.mu.Unlock()
 }
 
 // Done is closed when the read loop stops.
@@ -89,12 +125,16 @@ func (m *Mux) ReadLoop(r io.Reader) {
 			return
 		}
 		if f.Stream == 0 {
+			// The host asks for flow control before it opens any stream.
+			if f.Type == MsgWindow && !m.client {
+				m.EnableWindow()
+			}
 			continue
 		}
 		m.mu.Lock()
 		s, ok := m.streams[f.Stream]
 		if !ok {
-			if m.client || m.onStream == nil || f.Stream <= m.highest {
+			if m.client || m.onStream == nil || f.Stream <= m.highest || f.Type == MsgWindow {
 				m.mu.Unlock()
 				continue
 			}
@@ -104,6 +144,10 @@ func (m *Mux) ReadLoop(r io.Reader) {
 			go m.onStream(s)
 		}
 		m.mu.Unlock()
+		if f.Type == MsgWindow {
+			s.grant(f.Data)
+			continue
+		}
 		s.deliver(f)
 	}
 }
@@ -171,13 +215,67 @@ func (m *Mux) fail(err error) {
 
 func newStream(m *Mux, id uint32) *Stream {
 	ctx, cancel := context.WithCancel(context.Background())
-	s := &Stream{id: id, mux: m, ctx: ctx, cancel: cancel}
-	if m.client {
+	s := &Stream{id: id, mux: m, ctx: ctx, cancel: cancel, credit: m.window, creditc: make(chan struct{}, 1)}
+	// A server stream without flow control keeps the old blocking hand-off,
+	// which is the only backpressure an older host gets.
+	if m.client || m.window > 0 {
 		s.ready = make(chan struct{}, 1)
 	} else {
 		s.ch = make(chan Frame, 64)
 	}
 	return s
+}
+
+func cost(f Frame) int { return len(f.Data) + frameCost }
+
+// grant adds credit the peer sent in a MsgWindow frame.
+func (s *Stream) grant(data []byte) {
+	if len(data) != 4 {
+		return
+	}
+	n := int(binary.BigEndian.Uint32(data))
+	s.cmu.Lock()
+	s.credit += n
+	if s.credit > 4*s.mux.window {
+		// A peer may not grant without bound; this caps what a confused
+		// or hostile one can make us queue on its side.
+		s.credit = 4 * s.mux.window
+	}
+	s.cmu.Unlock()
+	select {
+	case s.creditc <- struct{}{}:
+	default:
+	}
+}
+
+// waitCredit blocks until this stream may send a frame of the given cost.
+func (s *Stream) waitCredit(c int) error {
+	for {
+		s.cmu.Lock()
+		if s.credit > 0 {
+			s.credit -= c
+			s.cmu.Unlock()
+			return nil
+		}
+		s.cmu.Unlock()
+		select {
+		case <-s.creditc:
+		case <-s.ctx.Done():
+			return ErrClosed
+		case <-s.mux.done:
+			return ErrClosed
+		}
+	}
+}
+
+// queueLimit reports whether a queue of this size is over what the peer
+// may send.
+func (s *Stream) overLimit(frames, bytes, cost int) bool {
+	if w := s.mux.window; w > 0 {
+		// The peer may overshoot by one frame of at most MaxPayload.
+		return cost > w+MaxPayload+frameCost
+	}
+	return frames >= s.mux.maxFrames || bytes > s.mux.maxBytes
 }
 
 func (s *Stream) deliver(f Frame) {
@@ -196,9 +294,9 @@ func (s *Stream) deliver(f Frame) {
 		s.qmu.Unlock()
 		return
 	}
-	if len(s.q) >= s.mux.maxFrames || s.qBytes+len(f.Data) > s.mux.maxBytes {
+	if s.overLimit(len(s.q)+1, s.qBytes+len(f.Data), s.qCost+cost(f)) {
 		s.overflow = true
-		s.q, s.qBytes = nil, 0
+		s.q, s.qBytes, s.qCost = nil, 0, 0
 		s.qmu.Unlock()
 		// Reset the stream: the reader sees ErrStreamOverflow and the peer
 		// is told to stop. Send can wait on the connection, so it runs off
@@ -209,6 +307,7 @@ func (s *Stream) deliver(f Frame) {
 	}
 	s.q = append(s.q, f)
 	s.qBytes += len(f.Data)
+	s.qCost += cost(f)
 	s.qmu.Unlock()
 	select {
 	case s.ready <- struct{}{}:
@@ -216,22 +315,38 @@ func (s *Stream) deliver(f Frame) {
 	}
 }
 
-// pop takes the next queued frame of a client stream.
+// pop takes the next queued frame and, with flow control, grants the peer
+// credit for what has been read.
 func (s *Stream) pop() (Frame, bool, error) {
 	s.qmu.Lock()
-	defer s.qmu.Unlock()
 	if s.overflow {
+		s.qmu.Unlock()
 		return Frame{}, false, ErrStreamOverflow
 	}
 	if len(s.q) == 0 {
+		s.qmu.Unlock()
 		return Frame{}, false, nil
 	}
 	f := s.q[0]
 	s.q[0] = Frame{}
 	s.q = s.q[1:]
 	s.qBytes -= len(f.Data)
+	s.qCost -= cost(f)
 	if len(s.q) == 0 {
 		s.q = nil
+	}
+	grant := 0
+	if w := s.mux.window; w > 0 {
+		s.consumed += cost(f)
+		if s.consumed >= w/4 {
+			grant, s.consumed = s.consumed, 0
+		}
+	}
+	s.qmu.Unlock()
+	if grant > 0 {
+		var b [4]byte
+		binary.BigEndian.PutUint32(b[:], uint32(grant))
+		_ = s.mux.Send(s.id, MsgWindow, b[:])
 	}
 	return f, true, nil
 }
@@ -287,8 +402,14 @@ func (s *Stream) recvQueued(ctx context.Context) (Frame, error) {
 	}
 }
 
-// Send writes a frame on this stream.
+// Send writes a frame on this stream. With flow control it waits until the
+// peer has room for it. Kill frames never wait.
 func (s *Stream) Send(typ uint8, data []byte) error {
+	if s.mux.window > 0 && typ != MsgKill && typ != MsgWindow {
+		if err := s.waitCredit(len(data) + frameCost); err != nil {
+			return err
+		}
+	}
 	return s.mux.Send(s.id, typ, data)
 }
 

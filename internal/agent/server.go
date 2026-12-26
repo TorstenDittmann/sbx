@@ -45,7 +45,7 @@ func (a *Agent) ServeConn(conn io.ReadWriteCloser) {
 		_ = WriteFrame(conn, 0, MsgError, []byte("unauthorized"))
 		return
 	}
-	body, _ := json.Marshal(HelloOK{Version: ProtocolVersion, Caps: []string{"exec", "pty", "files", "watch", "archive", "preview"}})
+	body, _ := json.Marshal(HelloOK{Version: ProtocolVersion, Caps: []string{"exec", "pty", "files", "watch", "archive", "preview", "window"}})
 	if err := WriteFrame(conn, 0, MsgHelloOk, body); err != nil {
 		return
 	}
